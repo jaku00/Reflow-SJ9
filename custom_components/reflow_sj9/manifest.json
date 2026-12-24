@@ -1,0 +1,12 @@
+{
+  "domain": "reflow_sj9",
+  "name": "Reflow SJ9",
+  "codeowners": ["@jaku00"],
+  "config_flow": true,
+  "documentation": "https://github.com/jaku00/Reflow-SJ9/blob/main/HOME_ASSISTANT.md",
+  "integration_type": "hub",
+  "iot_class": "local_polling",
+  "issue_tracker": "https://github.com/jaku00/Reflow-SJ9/issues",
+  "requirements": [],
+  "version": "1.0.0"
+}

@@ -1,0 +1,32 @@
+name: Home Assistant integration
+on:
+  push:
+    paths:
+      - "custom_components/**"
+      - "hacs.json"
+      - "ha_tests/**"
+      - ".github/workflows/home-assistant.yml"
+      - "musicflow/server/**"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  integration:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Validate package and gateway
+        run: |
+          python -S ha_tests/package_check.py
+          python -S -m unittest discover -v
+          node --check musicflow/server/web/app.js
+          node --check musicflow/server/web/theme.js
+          node tests/favorites_ui.js
+      - name: Test Home Assistant Core with a loopback gateway
+        run: |
+          docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges:true \
+            -v "$PWD:/work:ro" -w /work --entrypoint python \
+            ghcr.io/home-assistant/home-assistant:stable -u -m ha_tests.core_smoke

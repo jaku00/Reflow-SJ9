@@ -1,0 +1,17 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Yhdistä Reflow SJ9 -yhdyskäytävään",
+        "description": "Anna Reflow-palvelinta käyttävän NAS-laitteen lähiverkon IPv4-osoite ja portti. Tarvitset Reflow-version 1.4 tai uudemman.",
+        "data": {"host": "Yhdyskäytävän IPv4-osoite", "port": "Yhdyskäytävän portti"}
+      }
+    },
+    "error": {
+      "invalid_host": "Anna yksityinen IPv4-osoite ilman http://-etuliitettä tai porttia.",
+      "cannot_connect": "Tarkista osoite, portti ja sallittu lähiverkko.",
+      "incompatible": "Tarkista Reflow-versio (vähintään 1.4), suosikkien tallennustila ja kaiuttimen asetukset."
+    },
+    "abort": {"already_configured": "Tämä yhdyskäytävä on jo määritetty."}
+  }
+}
