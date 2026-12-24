@@ -167,9 +167,12 @@
     </div>
     <form id="url-form" class="panneau-contenu">
       <label class="champ"><input id="url" type="url" inputmode="url" placeholder="https://…/stream.mp3" autocomplete="off" enterkeyhint="go" aria-label="Audio URL"></label>
-      <label id="relay-option" hidden><input type="checkbox" id="relay-mode"> Relay MP3 through gateway</label>
+      <label id="relay-option" hidden><input type="checkbox" id="relay-mode"> Relay audio through gateway</label>
       <p class="discret petit" id="relay-status">Direct mode requires the speaker to reach the station.</p>
       <button type="submit" class="bouton plein">Play on speaker</button>
+      <h3>Station presets</h3>
+      <button type="button" class="bouton" data-station="https://ice.leviracloud.eu/phr320-mp3">▶ Power Hit Radio · Estonia</button>
+      <button type="button" class="bouton" data-station="https://icecast.live.yle.fi/radio/YleX/icecast.audio">▶ YleX · Finland</button>
       <label class="champ"><input id="station-name" maxlength="80" placeholder="Station name (optional)" aria-label="Station name"></label>
       <button type="button" class="bouton" id="save-station">Save favorite</button>
       <div id="radio-favorites" class="radio-favorites" aria-label="Radio favorites"></div>

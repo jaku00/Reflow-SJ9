@@ -392,8 +392,8 @@ function describeRelay(info) {
   $("relay-status").textContent = !$("relay-mode").checked
     ? "Direct mode requires the speaker to reach the station."
     : r?.error || (r?.active
-      ? "Relay received " + Math.floor(r.received / 1024) + " KiB · sent " + Math.floor(r.sent / 1024) + " KiB · retries " + r.retries
-      : "Use an MP3 stream from a configured station host. This mode also applies to favorites.");
+      ? (r.mime || "Relay") + " · received " + Math.floor(r.received / 1024) + " KiB · sent " + Math.floor(r.sent / 1024) + " KiB · retries " + r.retries
+      : "Use MP3, AAC or AAC+ from a configured station host. This mode applies to presets and favorites.");
 }
 $("relay-mode").onchange = () => describeRelay();
 $("open-url").onclick = async () => {
@@ -429,6 +429,9 @@ async function playStation(url) {
     bulle("Playback command sent to speaker");
   }
 }
+document.querySelectorAll("[data-station]").forEach(button => {
+  button.onclick = () => playStation(button.dataset.station);
+});
 function renderStations() {
   const list = $("radio-favorites"); list.replaceChildren();
   for (const [index, station] of stations.entries()) {

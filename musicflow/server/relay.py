@@ -1,4 +1,4 @@
-"""Single live MP3 relay. Only the configured speaker can read the current session."""
+"""Single live MP3/AAC relay. Only the configured speaker can read the current session."""
 import asyncio
 import ipaddress
 import re
@@ -10,6 +10,15 @@ from urllib.parse import urljoin, urlsplit
 
 WINDOW = 1024 * 1024
 MAX_RANGE = 256 * 1024
+FORMATS = {
+    "audio/mpeg": ("audio/mpeg", ".mp3"),
+    "audio/mp3": ("audio/mpeg", ".mp3"),
+    "audio/x-mp3": ("audio/mpeg", ".mp3"),
+    "audio/aac": ("audio/aac", ".aac"),
+    "audio/aacp": ("audio/aacp", ".aac"),
+    "audio/x-aac": ("audio/aac", ".aac"),
+    "audio/aac+": ("audio/aacp", ".aac"),
+}
 
 
 class StreamError(Exception):
@@ -75,7 +84,7 @@ async def source(url, hosts):
         try:
             path = (u.path or "/") + ("?" + u.query if u.query else "")
             writer.write((f"GET {path} HTTP/1.1\r\nHost: {u.hostname}\r\n"
-                          "User-Agent: Reflow-SJ9/1.2\r\nAccept: audio/mpeg, */*\r\n"
+                          "User-Agent: Reflow-SJ9/1.3\r\nAccept: audio/mpeg, audio/aac, audio/aacp, */*\r\n"
                           "Icy-MetaData: 0\r\nConnection: close\r\n\r\n").encode("ascii"))
             await writer.drain()
             head = await reader.readuntil(b"\r\n\r\n")
@@ -92,14 +101,14 @@ async def source(url, hosts):
                 continue
             if code != 200:
                 raise StreamError(f"Station returned HTTP {code}")
-            if headers.get("content-type", "").split(";")[0].strip().lower() not in (
-                    "audio/mpeg", "audio/mp3", "audio/x-mp3"):
-                raise StreamError("Station must provide MP3 audio")
+            mime = headers.get("content-type", "").split(";")[0].strip().lower()
+            if mime not in FORMATS:
+                raise StreamError("Use a direct MP3, AAC or AAC+ stream")
             encoding = headers.get("transfer-encoding", "").lower()
             if encoding not in ("", "chunked") or "icy-metaint" in headers or "content-encoding" in headers:
                 raise StreamError("Unsupported stream encoding")
             async for data in chunks(reader, bool(encoding)):
-                yield data
+                yield FORMATS[mime], data
             return
         finally:
             writer.close()
@@ -108,7 +117,8 @@ async def source(url, hosts):
 
 class Relay:
     def __init__(self, url, hosts):
-        self.path = "/relay/" + secrets.token_hex(24) + ".mp3"
+        self.path = None
+        self.mime = None
         self.buffer = bytearray()
         self.received = self.sent = self.clients = self.retries = 0
         self.last = time.monotonic()
@@ -125,7 +135,7 @@ class Relay:
         self.task.cancel()
 
     def info(self):
-        return dict(active=not self.closed, received=self.received, sent=self.sent,
+        return dict(active=not self.closed, mime=self.mime, received=self.received, sent=self.sent,
                     clients=self.clients, retries=self.retries, error=self.error)
 
     async def run(self, url, hosts):
@@ -136,7 +146,12 @@ class Relay:
                 started = time.monotonic()
                 try:
                     while True:
-                        data = await asyncio.wait_for(anext(stream), 15)
+                        (mime, suffix), data = await asyncio.wait_for(anext(stream), 15)
+                        if self.mime is None:
+                            self.mime = mime
+                            self.path = "/relay/" + secrets.token_hex(24) + suffix
+                        elif self.mime != mime:
+                            raise StreamError("Station changed format. Restart playback.")
                         if not self.clients and time.monotonic() - self.last > 45:
                             return
                         self.received += len(data)
@@ -189,7 +204,7 @@ class Relay:
             pos += self.received - 65536
             if end:
                 end += self.received - 65536
-        writer.write((f"HTTP/1.0 {status}\r\nContent-Type: audio/mpeg\r\nAccept-Ranges: bytes\r\n"
+        writer.write((f"HTTP/1.0 {status}\r\nContent-Type: {self.mime}\r\nAccept-Ranges: bytes\r\n"
                       "Cache-Control: no-store\r\nConnection: close\r\n\r\n").encode())
         self.clients += 1
         try:

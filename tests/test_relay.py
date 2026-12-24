@@ -3,6 +3,8 @@ import asyncio
 import json
 import unittest
 from unittest.mock import patch
+from pathlib import Path
+import re
 from urllib.parse import urlsplit
 
 from musicflow.server import relay
@@ -17,13 +19,24 @@ DATA = bytes(range(256)) * 128
 
 
 class RelayTests(unittest.IsolatedAsyncioTestCase):
+    def test_preset_buttons(self):
+        root = Path(__file__).resolve().parents[1]
+        html = (root / "musicflow/server/web/index.html").read_text(encoding="utf-8")
+        presets = re.findall(r'<button type="button" [^>]*data-station="([^"]+)">([^<]+)', html)
+        self.assertEqual(len(presets), 2)
+        self.assertIn("Power Hit Radio", presets[0][1])
+        self.assertIn("YleX", presets[1][1])
+        for url, _ in presets:
+            self.assertEqual(urlsplit(url).scheme, "https")
+            self.assertIsNone(urlsplit(url).username)
+
     async def test_reconnect_after_upstream_disconnect(self):
         attempts = 0
 
         async def intermittent(url, hosts):
             nonlocal attempts
             attempts += 1
-            yield DATA
+            yield relay.FORMATS["audio/mpeg"], DATA
             if attempts == 2:
                 await asyncio.Event().wait()
 
@@ -74,12 +87,32 @@ class RelayTests(unittest.IsolatedAsyncioTestCase):
         async with asyncio.timeout(12):
             await self.exercise()
 
-    async def exercise(self):
+    async def test_aac_live(self):
+        async with asyncio.timeout(12):
+            await self.exercise("audio/aac", "audio/aac", ".aac")
+
+    async def test_aac_plus_live(self):
+        async with asyncio.timeout(12):
+            await self.exercise("Audio/AACP; codecs=he-aac", "audio/aacp", ".aac")
+
+    async def test_codec_change_stops_session(self):
+        async def changed(url, hosts):
+            yield relay.FORMATS["audio/aac"], DATA
+            yield relay.FORMATS["audio/mpeg"], DATA
+
+        with patch.object(relay, "source", changed):
+            stream = relay.Relay(URL, HOSTS)
+            await asyncio.wait_for(stream.task, 2)
+            self.assertTrue(stream.closed)
+            self.assertIn("changed format", stream.error)
+            self.assertEqual(stream.buffer, DATA)
+
+    async def exercise(self, upstream_type="audio/mpeg", mime="audio/mpeg", suffix=".mp3"):
         more, closed = asyncio.Event(), asyncio.Event()
 
         async def station(r, w):
             await r.readuntil(b"\r\n\r\n")
-            w.write(b"HTTP/1.1 200 OK\r\nContent-Type: audio/mpeg\r\nTransfer-Encoding: chunked\r\n\r\n")
+            w.write(f"HTTP/1.1 200 OK\r\nContent-Type: {upstream_type}\r\nTransfer-Encoding: chunked\r\n\r\n".encode())
             w.write(b"8000\r\n" + DATA + b"\r\n")
             await more.wait()
             w.write(b"4\r\nnext\r\n")
@@ -110,7 +143,10 @@ class RelayTests(unittest.IsolatedAsyncioTestCase):
                 uri = urlsplit(msg["data"]["item"]["uri"])
                 self.assertEqual(uri.netloc, f"127.0.0.1:{port}")
                 self.assertEqual(uri.path, server.relay.path)
-                self.assertEqual((await http(port, "HEAD", uri.path))[0], 200)
+                self.assertTrue(uri.path.endswith(suffix))
+                code, headers, body = await http(port, "HEAD", uri.path)
+                self.assertEqual((code, body), (200, b""))
+                self.assertIn("Content-Type: " + mime, headers)
                 self.assertEqual((await http(port, "HEAD", uri.path, host="bad.example"))[0], 403)
                 with patch.object(mgr, "target", ("127.0.0.2", 19761)):
                     self.assertEqual((await http(port, "HEAD", uri.path))[0], 404)
@@ -123,17 +159,20 @@ class RelayTests(unittest.IsolatedAsyncioTestCase):
 
                 for last in (511, 31743):
                     head, r = await request(f"0-{last}")
+                    self.assertIn(f"Content-Type: {mime}".encode(), head)
                     self.assertIn(f"Content-Range: bytes 0-{last}/*".encode(), head)
                     self.assertEqual(await r.read(), DATA[:last+1])
                 for invalid in ("0-999999999", "11-3", "0-1,2-3"):
                     self.assertIn(b"416", (await request(invalid))[0])
                 head, r = await request("0-")
+                self.assertIn(f"Content-Type: {mime}".encode(), head)
                 self.assertNotIn(b"Content-Length", head)
                 self.assertEqual(await r.readexactly(len(DATA)), DATA)
                 more.set()
                 self.assertEqual(await r.readexactly(4), b"next")
                 info = json.loads((await http(port, "GET", "/api/info"))[2])
                 self.assertEqual(info["relay"]["received"], len(DATA)+4)
+                self.assertEqual(info["relay"]["mime"], mime)
                 self.assertNotIn(uri.path, str(info))
                 self.assertEqual((await http(port, "POST", base+"stop", {}))[0], 200)
                 self.assertEqual(await r.read(), b"")

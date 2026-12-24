@@ -15,7 +15,7 @@ services:
       MUSICFLOW_PORT: "8085"
       MUSICFLOW_SPEAKER: "192.0.2.29"
       MUSICFLOW_CLIENT_NETWORK: "192.0.2.0/24"
-      MUSICFLOW_RELAY_HOSTS: "wxradio.org,icecast.live.yle.fi"
+      MUSICFLOW_RELAY_HOSTS: "wxradio.org,icecast.live.yle.fi,ice.leviracloud.eu"
     logging:
       driver: json-file
       options:

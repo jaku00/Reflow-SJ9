@@ -196,7 +196,7 @@ class HttpServer:
                 return await self._send(writer, 429, {"error": "Too many event streams"})
             return await self._events(writer)
         if path == "/api/info" and method == "GET":
-            return await self._send(writer, 200, {"name": "Reflow Local", "version": "1.2.0-local.1",
+            return await self._send(writer, 200, {"name": "Reflow Local", "version": "1.3.0-local.1",
                 "airplay": False, "relay_enabled": bool(self.relay_hosts),
                 "relay": self.relay.info() if self.relay else {"active": False}})
         if path == "/api/speakers" and method == "GET":
