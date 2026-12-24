@@ -22,6 +22,10 @@ AirConnect 1.12.8: source uses unsafe unbounded string copies and externally inf
 ## Remaining risk
 The service accepts unauthenticated control requests from the allowed LAN. It is not designed for WAN or guest access. Host networking removes network namespace isolation. User-allowed URLs may cause the speaker itself to make network requests; external artwork disabled on the UI. Legacy protocol encryption uses shared static key material and is not end-to-end authentication. Physical speaker behavior not known. Python base tag must be pinned/scanned for regular production use. Local tests are not a penetration test.
 
+## Shared station data
+
+The gateway writes only the favorites database and SQLite journal under /data using UID 10001. Use a dedicated Docker volume. The HTTP API allows every trusted LAN client to read, edit and delete these entries, including URL query strings. Use public stream URLs only. Backups contain the same information. Saving a station never changes the relay allowlist or sends a command to the speaker.
+
 ## Optional station relay
 
 Trusted LAN clients can request paths and queries on the station hosts explicitly allowed by the administrator. Use only dedicated public audio hosts. Every redirect is checked again. The relay pins connections to a validated public IPv4 address, checks TLS certificates and disallows HTTPS downgrades. There is no system proxy or cookie forwarding. Use HTTPS for upstream integrity. DNS, TLS and log handling should still be reviewed before production use.

@@ -5,10 +5,12 @@ import json
 import logging
 import mimetypes
 import os
+import sqlite3
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
 from .. import protocol as p
+from . import favorites
 from .relay import Relay, StreamError, destination
 
 _LOG = logging.getLogger(__name__)
@@ -18,7 +20,7 @@ FUNCTION_LABELS = {
     6: "HDMI", 7: "HDMI ARC", 8: "Spotify", 9: "Optical 2", 10: "HDMI 2", 11: "HDMI 3", 12: "LG TV",
     13: "Microphone", 14: "Google Cast", 15: "Optical / ARC", 16: "LG Optical", 17: "USB", 200: "Alarm",
 }
-REASONS = {200: "OK", 400: "Bad Request", 403: "Forbidden", 404: "Not Found",
+REASONS = {200: "OK", 400: "Bad Request", 403: "Forbidden", 404: "Not Found", 409: "Conflict",
            405: "Method Not Allowed", 408: "Request Timeout", 413: "Payload Too Large",
            415: "Unsupported Media Type", 429: "Too Many Requests", 502: "Bad Gateway", 503: "Service Unavailable"}
 SECURITY_HEADERS = (
@@ -67,6 +69,8 @@ class HttpServer:
         self._server = None
         self._conns = set()
         self._events_count = 0
+        self.favorites_path = Path("/data/favorites.sqlite3")
+        self._favorites_lock = asyncio.Lock()
         self.relay_hosts = {h.strip().lower() for h in os.getenv("MUSICFLOW_RELAY_HOSTS", "").split(",") if h.strip()}
         self.relay = None
 
@@ -189,14 +193,53 @@ class HttpServer:
             relay.close()
             raise
 
+    async def _favorites(self, method, path, body, writer):
+        routes = {"/api/favorites": ("GET", "list", set()),
+                  "/api/favorites/add": ("POST", "add", {"name", "url"}),
+                  "/api/favorites/edit": ("POST", "edit", {"id", "revision", "name", "url"}),
+                  "/api/favorites/delete": ("POST", "delete", {"id", "revision"})}
+        if path not in routes:
+            return await self._send(writer, 404, {"error": "Not found"})
+        expected, action, keys = routes[path]
+        if method != expected:
+            return await self._send(writer, 405, {"error": "Wrong method"})
+        try:
+            fields = json.loads(body.decode("utf-8")) if body else {}
+            if not isinstance(fields, dict) or set(fields) != keys:
+                raise ValueError("Invalid favorite fields")
+            for key in ("id", "revision"):
+                if key in fields and (type(fields[key]) is not int or not 1 <= fields[key] < 2**53):
+                    raise ValueError("Invalid favorite identifier")
+            if "url" in keys:
+                name = fields["name"]
+                if not isinstance(name, str) or not name.isprintable() or not 1 <= len(name.strip()) <= 80:
+                    raise ValueError("Use a station name of 1–80 characters")
+                fields["name"] = name.strip()
+                url = validate_command("play_url", fields["url"])
+                if not url.isprintable() or "\\" in url or "#" in url or urlsplit(url).port == 0:
+                    raise ValueError("Invalid station URL")
+            async with self._favorites_lock:
+                result = await asyncio.to_thread(favorites.update, self.favorites_path, action, fields)
+        except (json.JSONDecodeError, UnicodeError, RecursionError):
+            return await self._send(writer, 400, {"error": "Invalid JSON"})
+        except ValueError as exc:
+            return await self._send(writer, 400, {"error": str(exc)})
+        except favorites.Conflict as exc:
+            return await self._send(writer, 409, {"error": str(exc)})
+        except sqlite3.Error:
+            return await self._send(writer, 503, {"error": "Favorites unavailable. Check the /data volume."})
+        return await self._send(writer, 200, result)
+
     async def _route(self, method, path, body, writer):
         m = self.manager
+        if path == "/api/favorites" or path.startswith("/api/favorites/"):
+            return await self._favorites(method, path, body, writer)
         if path == "/api/events" and method == "GET":
             if self._events_count >= 12:
                 return await self._send(writer, 429, {"error": "Too many event streams"})
             return await self._events(writer)
         if path == "/api/info" and method == "GET":
-            return await self._send(writer, 200, {"name": "Reflow Local", "version": "1.3.0-local.1",
+            return await self._send(writer, 200, {"name": "Reflow Local", "version": "1.4.0-local.1",
                 "airplay": False, "relay_enabled": bool(self.relay_hosts),
                 "relay": self.relay.info() if self.relay else {"active": False}})
         if path == "/api/speakers" and method == "GET":

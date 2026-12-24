@@ -8,3 +8,4 @@ __pycache__/
 *.pem
 .env.*
 docker-compose.override.yml
+*.sqlite3*

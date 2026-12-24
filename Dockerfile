@@ -2,6 +2,7 @@
 ARG PYTHON_IMAGE=python:3.12-slim-bookworm
 FROM ${PYTHON_IMAGE}
 WORKDIR /app
+RUN mkdir -m 0700 /data && chown 10001:10001 /data
 COPY musicflow ./musicflow
 ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
 USER 10001:10001

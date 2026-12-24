@@ -54,7 +54,7 @@
 <main class="page">
   <!-- Barre du haut -->
   <header class="barre-haut" id="barre">
-    <span class="marque"><i>R</i>Reflow</span>
+    <span class="marque"><i>R</i>Reflow <small id="gateway-version" title="Running gateway version"></small></span>
     <nav class="menus" id="speakers" aria-label="Speakers"></nav>
     <div class="droite">
       <span class="heure k" id="heure"></span>
@@ -169,13 +169,21 @@
       <label class="champ"><input id="url" type="url" inputmode="url" placeholder="https://…/stream.mp3" autocomplete="off" enterkeyhint="go" aria-label="Audio URL"></label>
       <label id="relay-option" hidden><input type="checkbox" id="relay-mode"> Relay audio through gateway</label>
       <p class="discret petit" id="relay-status">Direct mode requires the speaker to reach the station.</p>
-      <button type="submit" class="bouton plein">Play on speaker</button>
-      <h3>Station presets</h3>
-      <button type="button" class="bouton" data-station="https://ice.leviracloud.eu/phr320-mp3">▶ Power Hit Radio · Estonia</button>
-      <button type="button" class="bouton" data-station="https://icecast.live.yle.fi/radio/YleX/icecast.audio">▶ YleX · Finland</button>
+      <button type="button" class="bouton plein" id="play-station">Play on speaker</button>
       <label class="champ"><input id="station-name" maxlength="80" placeholder="Station name (optional)" aria-label="Station name"></label>
-      <button type="button" class="bouton" id="save-station">Save favorite</button>
+      <p class="discret petit">Everyone with gateway access can see and edit saved URLs. Avoid private links and tokens.</p>
+      <div class="ligne">
+        <button type="button" class="bouton" id="save-station">Add favorite</button>
+        <button type="button" class="bouton" id="cancel-station" hidden>Cancel edit</button>
+      </div>
+      <div class="ligne"><h3>Shared favorites</h3><button type="button" class="bouton" id="refresh-stations">Refresh</button></div>
+      <p class="petit" id="station-status" role="status"></p>
       <div id="radio-favorites" class="radio-favorites" aria-label="Radio favorites"></div>
+      <details id="browser-stations" hidden>
+        <summary>Previous favorites on this browser</summary>
+        <p class="discret petit">Choose a station to review its URL before adding it to shared favorites. The original stays in this browser.</p>
+        <div class="radio-favorites" id="browser-list"></div>
+      </details>
     </form>
   </div>
 </div>

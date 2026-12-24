@@ -26,6 +26,8 @@ services:
       timeout: 6s
       retries: 5
   check:
+    tmpfs:
+      - /tmp:size=8m,mode=1777,noexec,nosuid,nodev
     <<: *limits
     image: ghcr.io/jaku00/reflow-sj9:check
     network_mode: "service:gateway"

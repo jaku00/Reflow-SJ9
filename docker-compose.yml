@@ -1,11 +1,13 @@
 services:
   reflow:
     build: .
-    image: reflow-local:1.1.0-local.1
+    image: reflow-local:1.4.0-local.1
     container_name: reflow-local
     network_mode: host
     restart: unless-stopped
     read_only: true
+    volumes:
+      - favorites:/data
     cap_drop:
       - ALL
     security_opt:
@@ -22,4 +24,8 @@ services:
       options:
         max-size: "5m"
         max-file: "2"
+
+volumes:
+  favorites:
+    name: reflow-sj9-favorites
 

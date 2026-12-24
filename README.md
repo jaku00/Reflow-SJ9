@@ -4,25 +4,35 @@ Independent MIT-licensed fork of Reflow for one LG SJ9 soundbar.
 
 **Start with the [pull-only Synology check](compose.pull.yml).** Paste the entire file into Container Manager following [these instructions](SYNOLOGY-CHECK.md). The root docker-compose.yml file is for live deployment only. All 192.0.2.x addresses below are documentation examples. Replace them in a private deployment copy before live use.
 
-**Version:** 1.3.0-local.1 (prototype)
+**Version:** 1.4.0-local.1 (prototype)
 **Origin:** [Reflow](https://github.com/jean-pgt/reflow), MIT license; uploaded source archive commit identifier `f82f3e16a05fef064a319774f5380eecf2087e4c`.
 Original license is retained. The source archive identifier was recorded, not independently authenticated.
 
 ## What this build does
 
 - Controls one LG Music Flow speaker via the original protocol.
-- Web UI: playback, stop, volume, mute, inputs and sound controls; manually enter a direct audio URL and save browser-local favorites.
+- Web UI supports playback, stop, volume, mute, inputs, sound controls and shared station favorites.
 - Direct mode sends the station URL to the SJ9. Relay mode fetches live MP3, AAC or AAC+ on the gateway and sends a temporary local HTTP URL to the SJ9.
 - No AirConnect, AirPlay subprocess, Home Assistant gateway integration, MQTT, Spotify service integration, CLI or extra PyPI dependencies. The speaker's pre-existing Spotify input remains a protocol label, not a new integration.
 - Existing HA Music Assistant LG MusicFlow (Legacy) is untouched; concurrent controller compatibility needs testing.
 
 ## Prebuilt live gateway with audio relay
 
-Use [compose.gateway.yml](compose.gateway.yml) in the existing DSM project. Replace the documentation addresses with your private LAN values before starting it. This example uses port 8085. There are no port mappings or mounts. Keep the service on a trusted LAN only.
+Use [compose.gateway.yml](compose.gateway.yml) in the existing DSM project. Replace the documentation addresses with your private LAN values before starting it. This example uses port 8085 and a named volume for favorites. Keep the service on a trusted LAN only.
 
-Open **Internet radio / favorites**. With MUSICFLOW_RELAY_HOSTS configured, **Relay audio through gateway** starts checked and applies to pasted URLs, presets and favorites. Uncheck for direct playback. Relay mode does not change volume. Reopen the panel for a snapshot of transferred bytes and retries. The POST play_relay action accepts the same JSON as play_url. Stop ends the session and invalidates the URL.
+Open **Internet radio / favorites**. With MUSICFLOW_RELAY_HOSTS configured, **Relay audio through gateway** starts checked and applies to pasted URLs and favorites. Uncheck for direct playback. Relay mode does not change volume. Reopen the panel for a snapshot of transferred bytes and retries. The POST play_relay action accepts the same JSON as play_url. Stop ends the session and invalidates the URL.
 
-Power Hit Radio (Estonia) and YleX (Finland) appear as built-in presets alongside your saved favorites. The relay passes audio through unchanged. AAC and AAC+ require speaker decoder support. Update the host list when upgrading from 1.2 to include ice.leviracloud.eu and icecast.live.yle.fi. No station is contacted until selected.
+The relay passes audio through unchanged. AAC and AAC+ require speaker decoder support. Saving a favorite does not contact the station or expand the relay host list.
+
+### Shared favorites
+
+The header displays the running gateway version from /api/info. It does not contact GitHub to check for updates.
+
+The list starts empty. Enter a direct stream URL and an optional name, then choose **Add favorite**. Select the station to play it, **Edit** to change it or **Delete** to remove it for everyone. Reopen the panel or choose **Refresh** to see changes from other clients. Previous browser favorites remain on the original device. Select one under **Previous favorites on this browser**, review the URL and choose **Add favorite** to share it.
+
+The named Docker volume `reflow-sj9-favorites` holds `/data/favorites.sqlite3`. Reuse this volume when replacing the container. Stop the gateway before backing up the volume. Deleting the volume deletes the list. All clients permitted by the LAN rules can read and modify these URLs. Never save credentials or private links.
+
+GET `/api/favorites` returns the list. JSON POST to `/api/favorites/add` accepts name and url. Send the full entry including id and revision to `/api/favorites/edit`, or just id and revision to `/api/favorites/delete`. Writes return the updated list. HTTP 409 indicates a stale revision, duplicate URL or the 100-station limit.
 
 MUSICFLOW_RELAY_HOSTS is a comma-separated list of exact station hostnames. Include any trusted redirect hosts. An empty list disables relay mode. Use public HTTP or HTTPS MP3, AAC or AAC+ endpoints on standard ports. No transcoding or recording. The relay uses a 1 MiB rolling buffer, serves SJ9 range probes and retries transient disconnections up to three times. It expires after about 45 seconds with no audio clients. Avoid credentials and private URLs. See SECURITY.md.
 
@@ -59,7 +69,7 @@ Official Synology project instructions: https://kb.synology.com/en-global/DSM/he
 4. Verify audible audio, stop, start again, and close the browser. Confirm playback continues while the phone/browser is closed.
 5. For relay testing use a direct MP3 stream. Check the counters in /api/info while listening. HLS and playlists are outside the relay format.
 6. Test Music Assistant coexistence by starting playback from the two controllers in turn. They may contend for the same speaker or LG protocol session; do not assume coexistence until tested.
-7. Save a favorite and test one-touch playing the station. Favorites are per browser, not synchronized.
+7. Save a favorite and check the same list from another browser.
 
 ## API for future Android app
 
@@ -84,7 +94,7 @@ Get the actual speaker ID from GET /api/speakers; URL-encode it for routing. For
 
 - No writable settings API or process-launching bridge installed. No authentication by request; any allowed LAN client can send commands. HTTP is plaintext. Do not expose this service outside the trusted LAN. Host networking shares the host network namespace.
 - Host and Origin checks, source subnet restriction, JSON body/type validation and size/time/connection limits reduce attack surface; not a substitute for authentication or a formal security audit. Arbitrary HTTP(S) stream URLs are sent to the speaker, including local URLs, so trusted clients only. Remote artwork requests are disabled.
-- Container runs with a numeric unprivileged user, read-only root filesystem, no Linux capabilities, no-new-privileges, no data/share/socket mounts.
+- Container runs with a numeric unprivileged user, read-only root filesystem, no Linux capabilities and no-new-privileges. Only the dedicated favorites volume is writable.
 - Official Python image tag is mutable; a base image digest and vulnerability scan are still required before a production rollout. Use `PYTHON_IMAGE` build argument with a verified digest for reproducibility. Docker reference: https://docs.docker.com/build/building/best-practices/#pin-base-image-versions
 - GitHub Actions runs isolated Docker tests before publication. A temporary PC relay demonstrated audible live weather radio playback on an SJ9. The DSM MP3 relay was also confirmed audible. SJ9 AAC and AAC+ decoding remains unverified.
 - Real LG SJ9 direct URL playback, input switching, wake behavior, and Music Assistant coexistence remain unverified. User interface JS was syntax-checked, not visually/browser tested. This is a prototype for controlled local testing, not a certified production image.

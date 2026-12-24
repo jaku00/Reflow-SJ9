@@ -388,12 +388,13 @@ $("rename").addEventListener("change", () => {
 const panneauUrl = new Panneau($("sheet-url"));
 let relayInitialized = false;
 function describeRelay(info) {
+  if (info?.version) $("gateway-version").textContent = "v" + info.version;
   const r = info?.relay;
   $("relay-status").textContent = !$("relay-mode").checked
     ? "Direct mode requires the speaker to reach the station."
     : r?.error || (r?.active
       ? (r.mime || "Relay") + " · received " + Math.floor(r.received / 1024) + " KiB · sent " + Math.floor(r.sent / 1024) + " KiB · retries " + r.retries
-      : "Use MP3, AAC or AAC+ from a configured station host. This mode applies to presets and favorites.");
+      : "Use MP3, AAC or AAC+ from a configured station host. This mode also applies to favorites.");
 }
 $("relay-mode").onchange = () => describeRelay();
 $("open-url").onclick = async () => {
@@ -403,24 +404,17 @@ $("open-url").onclick = async () => {
     if (!relayInitialized || !info.relay_enabled) $("relay-mode").checked = !!info.relay_enabled;
     relayInitialized = true;
     describeRelay(info);
-    panneauUrl.ouvrir($("url"));
+    panneauUrl.ouvrir();
+    await loadStations();
   } catch (e) { bulle(e.message); }
 };
-const stationKey = "reflow.local.radio.v1";
-let stations = [];
-try {
-  const saved = JSON.parse(localStorage.getItem(stationKey) || "[]");
-  if (Array.isArray(saved)) stations = saved.filter(s => s && typeof s.name === "string" && typeof s.url === "string").slice(0, 100);
-} catch (_) {}
+let editing = null;
+let stationBusy = false;
 function validStream(value) {
   try {
     const u = new URL(value);
     return value.length <= 4096 && !/\s/.test(value) && ["http:", "https:"].includes(u.protocol) && !u.username && !u.password;
   } catch (_) { return false; }
-}
-function persistStations() {
-  try { localStorage.setItem(stationKey, JSON.stringify(stations)); return true; }
-  catch (_) { bulle("Favorites could not be saved in this browser"); return false; }
 }
 async function playStation(url) {
   if (!validStream(url)) { bulle("Enter a direct HTTP(S) stream URL"); return; }
@@ -429,32 +423,79 @@ async function playStation(url) {
     bulle("Playback command sent to speaker");
   }
 }
-document.querySelectorAll("[data-station]").forEach(button => {
-  button.onclick = () => playStation(button.dataset.station);
-});
-function renderStations() {
-  const list = $("radio-favorites"); list.replaceChildren();
-  for (const [index, station] of stations.entries()) {
-    const row = document.createElement("div"); row.className = "ligne";
-    const play = document.createElement("button"); play.type = "button"; play.className = "bouton";
-    play.textContent = "▶ " + station.name; play.onclick = () => playStation(station.url);
-    const remove = document.createElement("button"); remove.type = "button"; remove.className = "bouton";
-    remove.textContent = "Remove"; remove.onclick = () => { stations.splice(index, 1); persistStations(); renderStations(); };
-    row.append(play, remove); list.append(row);
+function stationForm(station = null) {
+  editing = station?.id ? station : null;
+  $("station-name").value = station?.name || "";
+  $("url").value = station?.url || "";
+  $("save-station").textContent = editing ? "Save changes" : "Add favorite";
+  $("cancel-station").hidden = !editing;
+  if (station) {
+    panneauUrl.corps.scrollTop = 0;
+    $("station-name").focus();
   }
 }
-$("url-form").onsubmit = async (e) => {
-  e.preventDefault(); await playStation($("url").value.trim());
-};
+function stationButton(label, action) {
+  const b = document.createElement("button");
+  b.type = "button"; b.className = "bouton"; b.textContent = label;
+  b.onclick = () => { if (!stationBusy) action(); };
+  return b;
+}
+function renderStations(stations) {
+  const list = $("radio-favorites"); list.replaceChildren();
+  if (!stations.length) list.textContent = "No shared favorites yet.";
+  for (const station of stations) {
+    const row = document.createElement("div"); row.className = "ligne";
+    const play = stationButton("▶ " + station.name, () => playStation(station.url));
+    const edit = stationButton("Edit", () => stationForm(station));
+    const remove = stationButton("Delete", () => {
+      if (confirm("Delete “" + station.name + "” for everyone on this gateway?")) {
+        loadStations("delete", { id: station.id, revision: station.revision });
+      }
+    });
+    row.append(play, edit, remove); list.append(row);
+  }
+}
+async function loadStations(action, data) {
+  if (stationBusy) return;
+  stationBusy = true;
+  const status = $("station-status");
+  status.textContent = action ? "Saving…" : "Loading…";
+  const controls = ["save-station", "refresh-stations", "cancel-station", "url", "station-name"];
+  controls.forEach(id => $(id).disabled = true);
+  try {
+    const stations = await api(action ? "favorites/" + action : "favorites", data);
+    if (!Array.isArray(stations)) throw new Error("Cannot read shared favorites");
+    renderStations(stations);
+    if (action !== "delete" || editing?.id === data.id) stationForm();
+    status.textContent = action === "delete" ? "Favorite deleted." : action ? "Favorite saved." : "";
+  } catch (e) {
+    status.textContent = e.message;
+  } finally {
+    controls.forEach(id => $(id).disabled = false);
+    stationBusy = false;
+  }
+}
+$("refresh-stations").onclick = () => loadStations();
+$("cancel-station").onclick = () => stationForm();
+try {
+  const saved = JSON.parse(localStorage.getItem("reflow.local.radio.v1") || "[]");
+  if (Array.isArray(saved)) for (const item of saved.slice(0, 100)) {
+    if (typeof item?.name !== "string" || typeof item.url !== "string" || !validStream(item.url)) continue;
+    const old = {name: item.name, url: item.url};
+    $("browser-stations").hidden = false;
+    $("browser-list").append(stationButton(old.name, () => stationForm(old)));
+  }
+} catch (_) {}
+$("play-station").onclick = () => playStation($("url").value.trim());
+$("url-form").onsubmit = e => e.preventDefault();
 $("save-station").onclick = () => {
+  if (stationBusy) return;
   const url = $("url").value.trim();
   if (!validStream(url)) { bulle("Enter a valid stream URL"); return; }
-  if (stations.length >= 100) { bulle("Favorite limit reached"); return; }
   const name = $("station-name").value.trim() || new URL(url).hostname;
-  if (stations.some(s => s.url === url)) { bulle("Station already saved"); return; }
-  stations.push({ name, url }); persistStations(); renderStations();
+  if (editing) return loadStations("edit", { id: editing.id, revision: editing.revision, name, url });
+  return loadStations("add", { name, url });
 };
-renderStations();
 
 $("scan").onclick = async () => {
   const b = $("scan"); b.classList.add("tourne");
@@ -475,6 +516,8 @@ document.addEventListener("keydown", (e) => { // raccourcis clavier sur ordinate
 
 /* ================================================================== démarrage */
 initFonds();
+api("info").then(info => { $("gateway-version").textContent = "v" + info.version; })
+  .catch(() => { $("gateway-version").textContent = "version unavailable"; });
 (async () => {
   try { meta = await api("meta"); } catch (e) { /* le flux temps réel réessaiera */ }
   try { (await api("speakers")).forEach(update); } catch (e) { /* */ }

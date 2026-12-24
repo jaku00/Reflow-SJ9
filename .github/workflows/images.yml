@@ -31,6 +31,7 @@ jobs:
           python -S -m unittest discover -v
           node --check musicflow/server/web/app.js
           node --check musicflow/server/web/theme.js
+          node tests/favorites_ui.js
       - name: Build Linux AMD64 gateway and isolated test companion
         run: |
           docker pull python:3.12-slim-bookworm
@@ -48,6 +49,16 @@ jobs:
         run: |
           trap 'docker compose -f compose.pull.yml down' EXIT
           docker compose -f compose.pull.yml up --pull never --abort-on-container-exit --exit-code-from check
+      - name: Verify favorites across two non-root containers
+        run: |
+          docker compose -f compose.gateway.yml config --quiet
+          volume=$(docker volume create)
+          trap 'docker volume rm "$volume"' EXIT
+          for phase in write read; do
+            docker run --rm -i --network none --read-only --cap-drop ALL \
+              --security-opt no-new-privileges:true -v "$volume:/data" \
+              "$IMAGE:gateway" python -S - "$phase" < tests/volume_smoke.py
+          done
       - name: Publish verified images
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

@@ -3,7 +3,7 @@
 ## Phase 1 — Local gateway prototype (implemented)
 - Source security review; remove AirPlay supervisor, settings API, Reflow-specific HA bridge and unused CLI.
 - Fixed NAS/speaker configuration, restrictive request parsing/URL validation, container hardening, no app-level external binary fetch.
-- Existing web control UI with local browser radio favorites, direct URL dispatch, stop, volume and online state.
+- Web control UI with shared SQLite favorites in a named volume, direct URL dispatch, stop, volume and online state.
 - Mock speaker tests including direct LOCAL_PLAY_URL message, network/Host/Origin checks and invalid inputs.
 - PC live relay playback confirmed on SJ9. Next, validate the integrated relay on DSM, scan the image and test coexistence before Android work.
 

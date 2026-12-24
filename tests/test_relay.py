@@ -3,8 +3,6 @@ import asyncio
 import json
 import unittest
 from unittest.mock import patch
-from pathlib import Path
-import re
 from urllib.parse import urlsplit
 
 from musicflow.server import relay
@@ -19,17 +17,6 @@ DATA = bytes(range(256)) * 128
 
 
 class RelayTests(unittest.IsolatedAsyncioTestCase):
-    def test_preset_buttons(self):
-        root = Path(__file__).resolve().parents[1]
-        html = (root / "musicflow/server/web/index.html").read_text(encoding="utf-8")
-        presets = re.findall(r'<button type="button" [^>]*data-station="([^"]+)">([^<]+)', html)
-        self.assertEqual(len(presets), 2)
-        self.assertIn("Power Hit Radio", presets[0][1])
-        self.assertIn("YleX", presets[1][1])
-        for url, _ in presets:
-            self.assertEqual(urlsplit(url).scheme, "https")
-            self.assertIsNone(urlsplit(url).username)
-
     async def test_reconnect_after_upstream_disconnect(self):
         attempts = 0
 
