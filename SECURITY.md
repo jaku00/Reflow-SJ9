@@ -35,3 +35,7 @@ The HACS component uses the configured local IPv4 gateway only. It follows no HT
 Trusted LAN clients can request paths and queries on the station hosts explicitly allowed by the administrator. Use only dedicated public audio hosts. Every redirect is checked again. The relay pins connections to a validated public IPv4 address, checks TLS certificates and disallows HTTPS downgrades. There is no system proxy or cookie forwarding. Use HTTPS for upstream integrity. DNS, TLS and log handling should still be reviewed before production use.
 
 Audio requests require the configured speaker IP and a temporary random path on the existing HTTP listener. LAN HTTP is unencrypted and source IP is not authentication. Never publish this listener on the internet. Relay mode adds NAS outbound network access. The existing direct command still sends URLs to the speaker independently.
+
+## Music Assistant relay
+
+MUSICFLOW_MA_ORIGIN opts into one private HTTP IPv4 address and explicit port. Trusted gateway clients can trigger requests to supported Music Assistant stream paths on this address. No redirects, DNS, authentication headers or cookies are used on this path. Use only a dedicated trusted Music Assistant endpoint. The speaker-only session restrictions also apply to these streams. The station relay retains its public-only upstream policy. Other direct URLs still go to the speaker.

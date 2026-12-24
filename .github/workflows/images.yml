@@ -69,3 +69,8 @@ jobs:
             docker push "$IMAGE:$role-$GITHUB_SHA"
             docker push "$IMAGE:$role"
           done
+      - name: Verify anonymous gateway pull and revision
+        run: |
+          config=$(mktemp -d)
+          docker --config "$config" pull "$IMAGE:gateway-$GITHUB_SHA"
+          test "$(docker image inspect "$IMAGE:gateway-$GITHUB_SHA" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}')" = "$GITHUB_SHA"

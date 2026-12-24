@@ -118,3 +118,9 @@ Standalone gateway and fake speaker defaults use loopback. Compose explicitly su
 Run `./Validate-Gateway.ps1` in PowerShell with a local default Docker Engine running Linux containers and Compose v2. Building may pull the Python base image. The script validates Compose syntax without starting the NAS configuration, builds `reflow-local:smoke` for Linux AMD64 and checks the image user. It runs the image's normal command and health check with a shorter interval, no external network, no published ports and a read-only test directory mounted only for validation. It checks the UI, Host and Origin rejection, online state and mock receipt of play and stop commands. It removes the test container and leaves the image for scanning.
 
 This check still needs a Docker run. It does not validate DSM host networking, scan the image, pin the base digest or demonstrate audible playback.
+
+### Optional Music Assistant relay (gateway 1.5.0-local.1)
+
+Set MUSICFLOW_MA_ORIGIN to the exact same private HTTP origin as in HACS 1.1.0, including the stream port. Recreate the gateway with the existing named favorites volume. No HACS reinstall is needed. Leave this variable unset for direct playback. For relay testing use High quality, compressed and Continuous stream with ICY off. Restart playback from the Music Assistant queue after upgrading.
+
+The gateway fetches matching streams from Music Assistant and serves the SJ9 a short-lived URL on the existing gateway port. No transcoding is performed. In /api/info check music_assistant_relay, then relay.source (music_assistant), received, sent and error. The byte counts include speaker probes and do not prove audible playback. The relay supports sequential playback, not arbitrary seeking or HLS.

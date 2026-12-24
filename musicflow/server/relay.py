@@ -8,6 +8,8 @@ import ssl
 import time
 from urllib.parse import urljoin, urlsplit
 
+from .ma_streams import allowed_stream
+
 WINDOW = 1024 * 1024
 MAX_RANGE = 256 * 1024
 FORMATS = {
@@ -77,13 +79,20 @@ async def chunks(reader, chunked):
             raise StreamError("Invalid HTTP audio framing")
 
 
-async def source(url, hosts):
+async def source(url, hosts, ma=None):
     for _ in range(4):
-        u, port = destination(url, hosts)
-        reader, writer = await connect(u.hostname, port)
+        if ma:
+            if not allowed_stream(ma, url):
+                raise StreamError("Invalid Music Assistant destination")
+            u = urlsplit(url)
+            port = u.port
+            reader, writer = await asyncio.open_connection(u.hostname, port, limit=16384)
+        else:
+            u, port = destination(url, hosts)
+            reader, writer = await connect(u.hostname, port)
         try:
             path = (u.path or "/") + ("?" + u.query if u.query else "")
-            writer.write((f"GET {path} HTTP/1.1\r\nHost: {u.hostname}\r\n"
+            writer.write((f"GET {path} HTTP/1.1\r\nHost: {u.netloc if ma else u.hostname}\r\n"
                           "User-Agent: Reflow-SJ9/1.3\r\nAccept: audio/mpeg, audio/aac, audio/aacp, */*\r\n"
                           "Icy-MetaData: 0\r\nConnection: close\r\n\r\n").encode("ascii"))
             await writer.drain()
@@ -95,6 +104,8 @@ async def source(url, hosts):
                 key, _, val = line.partition(":")
                 headers[key.lower()] = val.strip()
             if code in (301, 302, 303, 307, 308) and headers.get("location"):
+                if ma:
+                    raise StreamError("Music Assistant redirects are disabled")
                 url = urljoin(url, headers["location"])
                 if port == 443 and urlsplit(url).scheme != "https":
                     raise StreamError("Refused insecure redirect")
@@ -102,13 +113,16 @@ async def source(url, hosts):
             if code != 200:
                 raise StreamError(f"Station returned HTTP {code}")
             mime = headers.get("content-type", "").split(";")[0].strip().lower()
-            if mime not in FORMATS:
+            fmt = FORMATS.get(mime)
+            if ma and mime in ("audio/flac", "audio/x-flac", "audio/wav", "audio/x-wav"):
+                fmt = ("audio/flac", ".flac") if "flac" in mime else ("audio/wav", ".wav")
+            if not fmt:
                 raise StreamError("Use a direct MP3, AAC or AAC+ stream")
             encoding = headers.get("transfer-encoding", "").lower()
             if encoding not in ("", "chunked") or "icy-metaint" in headers or "content-encoding" in headers:
                 raise StreamError("Unsupported stream encoding")
             async for data in chunks(reader, bool(encoding)):
-                yield FORMATS[mime], data
+                yield fmt, data
             return
         finally:
             writer.close()
@@ -116,7 +130,11 @@ async def source(url, hosts):
 
 
 class Relay:
-    def __init__(self, url, hosts):
+    def __init__(self, url, hosts, ma=None):
+        self.ma = ma
+        self.consumed = 0
+        self.eof = False
+        self.progress = asyncio.Event()
         self.path = None
         self.mime = None
         self.buffer = bytearray()
@@ -132,17 +150,18 @@ class Relay:
         self.closed = True
         self.changed.set()
         self.ready.set()
+        self.progress.set()
         self.task.cancel()
 
     def info(self):
-        return dict(active=not self.closed, mime=self.mime, received=self.received, sent=self.sent,
+        return dict(active=not self.closed, source="music_assistant" if self.ma else "station", mime=self.mime, received=self.received, sent=self.sent,
                     clients=self.clients, retries=self.retries, error=self.error)
 
     async def run(self, url, hosts):
         failures = 0
         try:
             while True:
-                stream = source(url, hosts)
+                stream = source(url, hosts, self.ma) if self.ma else source(url, hosts)
                 started = time.monotonic()
                 try:
                     while True:
@@ -154,6 +173,13 @@ class Relay:
                             raise StreamError("Station changed format. Restart playback.")
                         if not self.clients and time.monotonic() - self.last > 45:
                             return
+                        # MA may deliver an entire track faster than real time.
+                        # Retain the beginning through probes, then pace reads by
+                        # the continuous GET so no unread bytes are overwritten.
+                        if self.ma:
+                            while self.received + len(data) - self.consumed > WINDOW // 2:
+                                self.progress.clear()
+                                await asyncio.wait_for(self.progress.wait(), 45)
                         self.received += len(data)
                         self.buffer.extend(data)
                         if len(self.buffer) > WINDOW:
@@ -165,13 +191,30 @@ class Relay:
                 except StreamError as exc:
                     self.error = str(exc)
                     return
-                except (StopAsyncIteration, OSError, asyncio.IncompleteReadError, TimeoutError):
+                except StopAsyncIteration:
+                    if self.ma:
+                        if not self.received:
+                            self.error = "Empty Music Assistant stream"
+                            return
+                        self.eof = True
+                        self.ready.set()
+                        self.changed.set()
+                        while self.consumed < self.received:
+                            self.progress.clear()
+                            try:
+                                await asyncio.wait_for(self.progress.wait(), 45)
+                            except TimeoutError:
+                                self.error = "Speaker did not finish reading the stream"
+                                return
+                        return
+                    self.error = "Station disconnected or timed out"
+                except (OSError, asyncio.IncompleteReadError, TimeoutError):
                     self.error = "Station disconnected or timed out"
                 finally:
                     await stream.aclose()
                 if time.monotonic() - started > 60:
                     failures = 0
-                if not self.ready.is_set() or failures >= 3:
+                if self.ma or not self.ready.is_set() or failures >= 3:
                     return
                 failures += 1
                 self.retries += 1
@@ -214,6 +257,8 @@ class Relay:
                 if offset < 0:
                     return
                 if pos == self.received:
+                    if self.eof:
+                        break
                     self.changed.clear()
                     await self.changed.wait()
                     continue
@@ -223,6 +268,9 @@ class Relay:
                 await asyncio.wait_for(writer.drain(), 5)
                 pos += len(block)
                 self.sent += len(block)
+                if self.ma and not end and pos > self.consumed:
+                    self.consumed = pos
+                    self.progress.set()
         except (OSError, TimeoutError):
             pass
         finally:

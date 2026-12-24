@@ -11,6 +11,7 @@ from urllib.parse import unquote, urlsplit
 
 from .. import protocol as p
 from . import favorites
+from .ma_streams import allowed_stream, valid_origin
 from .relay import Relay, StreamError, destination
 
 _LOG = logging.getLogger(__name__)
@@ -71,6 +72,9 @@ class HttpServer:
         self._events_count = 0
         self.favorites_path = Path("/data/favorites.sqlite3")
         self._favorites_lock = asyncio.Lock()
+        self.ma_origin = os.getenv("MUSICFLOW_MA_ORIGIN", "").strip().removesuffix("/")
+        if self.ma_origin and not valid_origin(self.ma_origin):
+            raise ValueError("MUSICFLOW_MA_ORIGIN must be http://private-IPv4:port")
         self.relay_hosts = {h.strip().lower() for h in os.getenv("MUSICFLOW_RELAY_HOSTS", "").split(",") if h.strip()}
         self.relay = None
 
@@ -170,8 +174,17 @@ class HttpServer:
         await asyncio.wait_for(writer.drain(), 5)
 
     async def _command(self, spk, action, value):
+        # HACS 1.1 uses play_url. Keep station redirects and direct playback
+        # entirely separate from this opt-in private upstream.
+        ma = None
+        if action == "play_url" and self.ma_origin and urlsplit(value).netloc == urlsplit(self.ma_origin).netloc:
+            if not allowed_stream(self.ma_origin, value):
+                raise StreamError("Unsupported Music Assistant stream path or format")
+            ma = self.ma_origin
+            action = "play_relay"
         if action == "play_relay":
-            destination(value, self.relay_hosts)
+            if not ma:
+                destination(value, self.relay_hosts)
             if not spk.state["online"]:
                 raise ConnectionError
         if action in ("play_relay", "play_url", "stop", "function", "next", "previous"):
@@ -180,7 +193,7 @@ class HttpServer:
                 self.relay = None
         if action != "play_relay":
             return await spk.command(action, value)
-        relay = self.relay = Relay(value, self.relay_hosts)
+        relay = self.relay = Relay(value, self.relay_hosts, ma)
         try:
             await asyncio.wait_for(relay.ready.wait(), 16)
             if relay.closed or relay is not self.relay:
@@ -239,7 +252,8 @@ class HttpServer:
                 return await self._send(writer, 429, {"error": "Too many event streams"})
             return await self._events(writer)
         if path == "/api/info" and method == "GET":
-            return await self._send(writer, 200, {"name": "Reflow Local", "version": "1.4.0-local.1",
+            return await self._send(writer, 200, {"name": "Reflow Local", "version": "1.5.0-local.1",
+                "music_assistant_relay": bool(self.ma_origin),
                 "airplay": False, "relay_enabled": bool(self.relay_hosts),
                 "relay": self.relay.info() if self.relay else {"active": False}})
         if path == "/api/speakers" and method == "GET":
