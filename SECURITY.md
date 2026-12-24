@@ -26,6 +26,10 @@ The service accepts unauthenticated control requests from the allowed LAN. It is
 
 The gateway writes only the favorites database and SQLite journal under /data using UID 10001. Use a dedicated Docker volume. The HTTP API allows every trusted LAN client to read, edit and delete these entries, including URL query strings. Use public stream URLs only. Backups contain the same information. Saving a station never changes the relay allowlist or sends a command to the speaker.
 
+## Optional Home Assistant integration
+
+The HACS component uses the configured local IPv4 gateway only. It follows no HTTP redirects and never fetches station audio. It reads station URLs in memory to request relay playback, with no arbitrary URL playback service or station editor. Station names and controls are visible to Home Assistant users with access to the entities. Keep the gateway and Home Assistant on a trusted network and restrict access to playback controls.
+
 ## Optional station relay
 
 Trusted LAN clients can request paths and queries on the station hosts explicitly allowed by the administrator. Use only dedicated public audio hosts. Every redirect is checked again. The relay pins connections to a validated public IPv4 address, checks TLS certificates and disallows HTTPS downgrades. There is no system proxy or cookie forwarding. Use HTTPS for upstream integrity. DNS, TLS and log handling should still be reviewed before production use.

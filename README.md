@@ -2,6 +2,8 @@
 
 Independent MIT-licensed fork of Reflow for one LG SJ9 soundbar.
 
+**Home Assistant:** [Install Reflow SJ9 through HACS](HOME_ASSISTANT.md) to control the gateway and use its shared favorites. The custom integration uses the existing gateway and does not require a separate Docker image.
+
 **Start with the [pull-only Synology check](compose.pull.yml).** Paste the entire file into Container Manager following [these instructions](SYNOLOGY-CHECK.md). The root docker-compose.yml file is for live deployment only. All 192.0.2.x addresses below are documentation examples. Replace them in a private deployment copy before live use.
 
 **Version:** 1.4.0-local.1 (prototype)
