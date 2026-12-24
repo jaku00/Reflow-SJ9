@@ -2,7 +2,7 @@
 
 Independent MIT-licensed fork of Reflow for one LG SJ9 soundbar.
 
-**Start with the [isolated Synology check](SYNOLOGY-CHECK.md).** Run `python -S package_synology_check.py` from the repository root to generate the test ZIP. The root Compose file is for live deployment only. All 192.0.2.x addresses below are documentation examples. Replace them in a private deployment copy before live use.
+**Start with the [pull-only Synology check](compose.pull.yml).** Paste the entire file into Container Manager following [these instructions](SYNOLOGY-CHECK.md). The root docker-compose.yml file is for live deployment only. All 192.0.2.x addresses below are documentation examples. Replace them in a private deployment copy before live use.
 
 **Version:** 1.1.0-local.1 (prototype, 2026-12-23)  
 **Origin:** [Reflow](https://github.com/jean-pgt/reflow), MIT license; uploaded source archive commit identifier `f82f3e16a05fef064a319774f5380eecf2087e4c`.
@@ -75,7 +75,7 @@ Get the actual speaker ID from GET /api/speakers; URL-encode it for routing. For
 - Host and Origin checks, source subnet restriction, JSON body/type validation and size/time/connection limits reduce attack surface; not a substitute for authentication or a formal security audit. Arbitrary HTTP(S) stream URLs are sent to the speaker, including local URLs, so trusted clients only. Remote artwork requests are disabled.
 - Container runs with a numeric unprivileged user, read-only root filesystem, no Linux capabilities, no-new-privileges, no data/share/socket mounts.
 - Official Python image tag is mutable; a base image digest and vulnerability scan are still required before a production rollout. Use `PYTHON_IMAGE` build argument with a verified digest for reproducibility. Docker reference: https://docs.docker.com/build/building/best-practices/#pin-base-image-versions
-- Docker build and NAS hardware not tested in this environment (Docker not installed). No LG or NAS device accessed; all networking tests use loopback mock speaker and synthetic stream URL.
+- GitHub Actions runs the Docker check on Linux AMD64 before image publication. NAS hardware remains untested. No LG or NAS device accessed; all networking tests use loopback mock speaker and synthetic stream URL.
 - Real LG SJ9 direct URL playback, input switching, wake behavior, and Music Assistant coexistence remain unverified. User interface JS was syntax-checked, not visually/browser tested. This is a prototype for controlled local testing, not a certified production image.
 - Future AirPlay container is not included or enabled; refer to ROADMAP.md and SECURITY.md.
 
@@ -95,4 +95,5 @@ Standalone gateway and fake speaker defaults use loopback. Compose explicitly su
 Run `./Validate-Gateway.ps1` in PowerShell with a local default Docker Engine running Linux containers and Compose v2. Building may pull the Python base image. The script validates Compose syntax without starting the NAS configuration, builds `reflow-local:smoke` for Linux AMD64 and checks the image user. It runs the image's normal command and health check with a shorter interval, no external network, no published ports and a read-only test directory mounted only for validation. It checks the UI, Host and Origin rejection, online state and mock receipt of play and stop commands. It removes the test container and leaves the image for scanning.
 
 This check still needs a Docker run. It does not validate DSM host networking, scan the image, pin the base digest or demonstrate audible playback.
+
 
