@@ -1,0 +1,35 @@
+x-limits: &limits
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  pids_limit: 64
+  mem_limit: 128m
+  restart: "no"
+  logging:
+    driver: json-file
+    options:
+      max-size: "2m"
+      max-file: "2"
+
+services:
+  gateway:
+    <<: *limits
+    image: ghcr.io/jaku00/reflow-sj9:gateway
+    network_mode: none
+    environment:
+      MUSICFLOW_HOST: "127.0.0.1"
+      MUSICFLOW_PORT: "8080"
+      MUSICFLOW_SPEAKER: "127.0.0.1"
+      MUSICFLOW_CLIENT_NETWORK: "127.0.0.0/8"
+    healthcheck:
+      interval: 5s
+      timeout: 6s
+      retries: 5
+  check:
+    <<: *limits
+    image: ghcr.io/jaku00/reflow-sj9:check
+    network_mode: "service:gateway"
+    depends_on:
+      gateway:
+        condition: service_healthy
+
