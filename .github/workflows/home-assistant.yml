@@ -21,6 +21,7 @@ jobs:
       - name: Validate package and gateway
         run: |
           python -S ha_tests/package_check.py
+          python -S ha_tests/test_streams.py
           python -S -m unittest discover -v
           node --check musicflow/server/web/app.js
           node --check musicflow/server/web/theme.js

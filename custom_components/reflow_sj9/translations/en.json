@@ -1,4 +1,18 @@
 {
+  "options": {
+    "step": {
+      "init": {
+        "title": "Music Assistant",
+        "description": "Enter the stream server origin as http://IP:port. Leave blank to disable Music Assistant playback.",
+        "data": {
+          "music_assistant_origin": "Music Assistant stream origin"
+        }
+      }
+    },
+    "error": {
+      "invalid_origin": "Use http:// followed by a private IPv4 address and port, without a path."
+    }
+  },
   "config": {
     "step": {
       "user": {

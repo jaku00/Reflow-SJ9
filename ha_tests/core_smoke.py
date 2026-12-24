@@ -79,6 +79,29 @@ async def check(hass, server, speaker):
         await call("player", "play_media", media_content_type="favorite", media_content_id="Renamed")
         await call("player", "media_stop")
     assert len([m for m in speaker.received if m["msg"] == "LOCAL_PLAY_URL"]) == 2
+    # The mock speaker records the command and never opens this URL.
+    origin = "http://10.0.0.8:8097"
+    url = origin + "/flow/session/queue/item/media_player.reflow_sj9.mp3"
+
+    async def play_music(value):
+        await call("player", "play_media", media_content_type="music", media_content_id=value)
+
+    for value in (url, origin.replace("8097", "8098") + "/single/a/b/c/d.mp3"):
+        try:
+            await play_music(value)
+        except HomeAssistantError:
+            pass
+        else:
+            raise AssertionError("Unexpected stream accepted")
+        options = hass.config_entries.options
+        result = await options.async_init(entry.entry_id, data={"music_assistant_origin": origin})
+        assert result["type"] == "create_entry", result
+    await play_music(url)
+    assert c.last_station is None
+    await call("player", "media_stop")
+    messages = [m for m in speaker.received if m["msg"] == "LOCAL_PLAY_URL"]
+    assert len(messages) == 3 and url in str(messages[-1])
+    assert (await c.gateway.favorites())[changed["id"]] == changed
     await asyncio.to_thread(change, "delete", changed)
     await c.async_refresh()
     assert state("station").state == "unavailable"

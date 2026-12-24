@@ -1,4 +1,18 @@
 {
+  "options": {
+    "step": {
+      "init": {
+        "title": "Music Assistant",
+        "description": "Anna suoratoistopalvelimen osoite muodossa http://IP:portti. Tyhjennä kenttä poistaaksesi käytöstä.",
+        "data": {
+          "music_assistant_origin": "Suoratoistopalvelimen osoite"
+        }
+      }
+    },
+    "error": {
+      "invalid_origin": "Anna yksityinen IPv4-osoite ja portti muodossa http://IP:portti."
+    }
+  },
   "config": {
     "step": {
       "user": {

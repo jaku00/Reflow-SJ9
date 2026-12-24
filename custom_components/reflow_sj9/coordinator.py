@@ -57,7 +57,7 @@ class ReflowCoordinator(DataUpdateCoordinator):
                     self.last_station = (value, current["revision"])
                 else:
                     await self.gateway.send(speaker["id"], action, value)
-                    if action in ("stop", "function"):
+                    if action in ("stop", "function", "play_url"):
                         self.last_station = None
             except GatewayError as exc:
                 raise HomeAssistantError(str(exc)) from exc

@@ -48,3 +48,13 @@ To remove the integration, remove its config entry from Devices & services, then
 ## Verification
 
 The integration was tested on Home Assistant Core 2026.12.3 with a loopback Reflow gateway, mock speaker and synthetic stream bytes. The smoke test exercises the config flow, duplicate detection, shared list changes, media controls, select actions and unloading. It does not install HACS on a live system or test a physical soundbar.
+
+## Music Assistant output (HACS 1.1.0)
+
+1. Update Reflow SJ9 in HACS and restart Home Assistant. Keep the existing entry, gateway 1.4, port 8085, Compose project and favorites volume.
+2. In Music Assistant, check the stream server's published LAN address and port (normally TCP 8097). The SJ9 must be able to reach it directly.
+3. In Home Assistant go to Settings > Devices & services > Reflow SJ9 > Configure. Enter http://LAN-IP:8097 using the actual Music Assistant stream IPv4 address and port. Clear this field to disable URL playback again.
+4. In Music Assistant enable the Home Assistant plugin and configure Home Assistant Media Players under player support. Select the original Reflow SJ9 media_player entity. Choose that output and HTTP MP3, preferably flow mode. Avoid HLS and simultaneous control through another player.
+5. Stop any previous stream, start a station in Music Assistant, then try stop and a saved favorite from Home Assistant. Favorites remain separate from the Music Assistant library.
+
+The integration accepts music requests only for the configured private HTTP origin and supported flow, single or source audio paths. It passes the URL through the existing gateway play_url command. The speaker fetches audio from Music Assistant. This does not change gateway access controls or restrict other gateway clients. Keep both services LAN-only. Avoid secrets in URLs, which may appear in Home Assistant traces. No new relay hosts are needed. Playback on hardware and queue transitions need verification.

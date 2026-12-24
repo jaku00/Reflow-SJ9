@@ -1,10 +1,11 @@
-"""Control playback and choose only saved station names for play_media."""
+"""Play saved favorites or explicitly enabled Music Assistant streams."""
 from homeassistant.components.media_player import (
     MediaPlayerEntity, MediaPlayerEntityFeature as Feature, MediaPlayerState,
 )
 from homeassistant.exceptions import HomeAssistantError
 
 from .coordinator import ReflowEntity
+from .streams import ORIGIN, allowed_stream
 
 
 async def async_setup_entry(hass, entry, async_add_entities):
@@ -73,6 +74,14 @@ class ReflowPlayer(ReflowEntity, MediaPlayerEntity):
         await self.coordinator.command("stop")
 
     async def async_play_media(self, media_type, media_id, **kwargs):
+        if media_type == "music":
+            origin = self.coordinator.config_entry.options.get(ORIGIN)
+            if not allowed_stream(origin, media_id):
+                raise HomeAssistantError(
+                    "Check the Reflow Music Assistant stream origin and select HTTP MP3 output"
+                )
+            await self.coordinator.command("play_url", media_id)
+            return
         if media_type != "favorite" or media_id not in self.coordinator.stations:
             raise HomeAssistantError("Use media type favorite and a station name from Reflow")
         await self.coordinator.command("favorite", self.coordinator.stations[media_id])
