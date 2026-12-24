@@ -1,0 +1,227 @@
+"""Local JSON control API and UI. No writable settings or subprocess endpoints."""
+import asyncio
+import ipaddress
+import json
+import logging
+import mimetypes
+from pathlib import Path
+from urllib.parse import unquote, urlsplit
+
+from .. import protocol as p
+
+_LOG = logging.getLogger(__name__)
+WEB_ROOT = Path(__file__).parent / "web"
+FUNCTION_LABELS = {
+    0: "Network (DLNA)", 1: "Bluetooth", 2: "Jack", 3: "AUX", 4: "Optical", 5: "Online services",
+    6: "HDMI", 7: "HDMI ARC", 8: "Spotify", 9: "Optical 2", 10: "HDMI 2", 11: "HDMI 3", 12: "LG TV",
+    13: "Microphone", 14: "Google Cast", 15: "Optical / ARC", 16: "LG Optical", 17: "USB", 200: "Alarm",
+}
+REASONS = {200: "OK", 400: "Bad Request", 403: "Forbidden", 404: "Not Found",
+           405: "Method Not Allowed", 408: "Request Timeout", 413: "Payload Too Large",
+           415: "Unsupported Media Type", 429: "Too Many Requests", 502: "Bad Gateway", 503: "Service Unavailable"}
+SECURITY_HEADERS = (
+    "X-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\nReferrer-Policy: no-referrer\r\n"
+    "Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+    "img-src 'self' data:; connect-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'\r\n"
+)
+
+def validate_command(action, value):
+    ranges = {"volume": 100, "bass": p.EQ_BASS_MAX, "treble": p.EQ_TREBLE_MAX,
+              "balance": p.EQ_BALANCE_MAX, "sleep": 1440}
+    if action in ranges:
+        if type(value) is not int or not 0 <= value <= ranges[action]:
+            raise ValueError("Invalid numeric value")
+    elif action in ("mute", "led"):
+        if type(value) is not bool:
+            raise ValueError("Expected boolean")
+    elif action in ("function", "eq_preset"):
+        allowed = FUNCTION_LABELS if action == "function" else p.EQ_PRESETS
+        if type(value) is not int or value not in allowed:
+            raise ValueError("Unknown input or EQ preset")
+    elif action == "rename":
+        if not isinstance(value, str) or not 1 <= len(value.strip()) <= 30 or any(ord(c) < 32 for c in value):
+            raise ValueError("Invalid name")
+    elif action == "play_url":
+        if not isinstance(value, str) or not 1 <= len(value) <= 4096 or any(c.isspace() or ord(c) < 32 for c in value):
+            raise ValueError("Invalid stream URL")
+        url = urlsplit(value)
+        if url.scheme not in ("http", "https") or not url.hostname or url.username is not None or url.password is not None:
+            raise ValueError("Use a direct HTTP(S) audio URL without embedded credentials")
+        _ = url.port  # validates malformed port
+    elif action in ("volume_up", "volume_down", "play", "pause", "stop", "next", "previous", "refresh"):
+        if value is not None:
+            raise ValueError("This action takes no value")
+    else:
+        raise ValueError("Unknown action")
+    return value
+
+
+class HttpServer:
+    def __init__(self, manager, host="127.0.0.1", port=8080, network="127.0.0.0/8"):
+        self.manager, self.host, self.port = manager, str(ipaddress.IPv4Address(host)), port
+        self.network = ipaddress.IPv4Network(network, strict=True)
+        if self.host == "0.0.0.0":
+            raise ValueError("Bind to a specific interface")
+        self._server = None
+        self._conns = set()
+        self._events_count = 0
+
+    async def start(self):
+        self._server = await asyncio.start_server(self._handle, self.host, self.port, limit=16384)
+        self.port = self._server.sockets[0].getsockname()[1]
+        return self
+
+    async def stop(self):
+        if self._server:
+            self._server.close()
+            tasks = list(self._conns)
+            for task in tasks:
+                task.cancel()
+            await self._server.wait_closed()
+            await asyncio.gather(*tasks, return_exceptions=True)
+
+    async def _handle(self, reader, writer):
+        task = asyncio.current_task()
+        self._conns.add(task)
+        try:
+            if len(self._conns) > 48:
+                return await self._send(writer, 429, {"error": "Too many connections"})
+            peer = ipaddress.ip_address(writer.get_extra_info("peername")[0])
+            if peer not in self.network:
+                return await self._send(writer, 403, {"error": "LAN only"})
+            head = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), 8)
+            lines = head.decode("latin-1").split("\r\n")
+            method, target, version = lines[0].split(" ", 2)
+            if version not in ("HTTP/1.0", "HTTP/1.1") or not target.startswith("/") or target.startswith("//"):
+                raise ValueError("Invalid request")
+            headers = {}
+            for line in filter(None, lines[1:]):
+                key, sep, value = line.partition(":")
+                key = key.lower()
+                if not sep or not key or key in headers or key.strip() != key:
+                    raise ValueError("Invalid headers")
+                headers[key] = value.strip()
+            host = f"{self.host}:{self.port}"
+            allowed_hosts = {host}
+            if self.port == 80:
+                allowed_hosts.add(self.host)
+            if headers.get("host") not in allowed_hosts:
+                return await self._send(writer, 403, {"error": "Unexpected Host"})
+            origin = headers.get("origin")
+            if origin is not None and origin not in {f"http://{h}" for h in allowed_hosts}:
+                return await self._send(writer, 403, {"error": "Unexpected Origin"})
+            if headers.get("sec-fetch-site") in ("cross-site", "same-site"):
+                return await self._send(writer, 403, {"error": "Cross-origin request rejected"})
+            if "transfer-encoding" in headers:
+                raise ValueError("Unsupported transfer encoding")
+            length = int(headers.get("content-length", "0"))
+            if not 0 <= length <= 8192:
+                return await self._send(writer, 413, {"error": "Invalid body length"})
+            if method == "POST" and headers.get("content-type", "").split(";")[0].strip().lower() != "application/json":
+                return await self._send(writer, 415, {"error": "JSON required"})
+            if method != "POST" and length:
+                raise ValueError("Unexpected body")
+            body = await asyncio.wait_for(reader.readexactly(length), 8) if length else b""
+            path = unquote(urlsplit(target).path)
+            await self._route(method, path, body, writer)
+        except (ValueError, asyncio.LimitOverrunError):
+            await self._safe_error(writer, 400, "Invalid request")
+        except asyncio.TimeoutError:
+            await self._safe_error(writer, 408, "Request timed out")
+        except (asyncio.IncompleteReadError, ConnectionError, OSError):
+            pass
+        except Exception:
+            _LOG.exception("Request failed")
+            await self._safe_error(writer, 502, "Internal error")
+        finally:
+            self._conns.discard(task)
+            writer.close()
+
+    async def _safe_error(self, writer, status, message):
+        try:
+            await self._send(writer, status, {"error": message})
+        except (ConnectionError, OSError, asyncio.TimeoutError):
+            pass
+
+    async def _send(self, writer, status, payload=None, ctype="application/json; charset=utf-8"):
+        data = json.dumps(payload, ensure_ascii=False).encode() if isinstance(payload, (dict, list)) else (payload or b"")
+        writer.write((f"HTTP/1.1 {status} {REASONS[status]}\r\nContent-Type: {ctype}\r\n"
+                      f"Content-Length: {len(data)}\r\nConnection: close\r\nCache-Control: no-store\r\n"
+                      f"{SECURITY_HEADERS}\r\n").encode() + data)
+        await asyncio.wait_for(writer.drain(), 5)
+
+    async def _route(self, method, path, body, writer):
+        m = self.manager
+        if path == "/api/events" and method == "GET":
+            if self._events_count >= 12:
+                return await self._send(writer, 429, {"error": "Too many event streams"})
+            return await self._events(writer)
+        if path == "/api/info" and method == "GET":
+            return await self._send(writer, 200, {"name": "Reflow Local", "version": "1.1.0-local.1", "airplay": False})
+        if path == "/api/speakers" and method == "GET":
+            return await self._send(writer, 200, [s.state for s in m.speakers.values()])
+        if path == "/api/meta" and method == "GET":
+            return await self._send(writer, 200, {"functions": FUNCTION_LABELS, "eq_presets": p.EQ_PRESETS,
+                "eq_max": {"bass": p.EQ_BASS_MAX, "treble": p.EQ_TREBLE_MAX, "balance": p.EQ_BALANCE_MAX}})
+        if path == "/api/scan" and method == "POST":
+            if getattr(m, "_scan_lock", None) is not None and m._scan_lock.locked():
+                return await self._send(writer, 429, {"error": "Discovery already active"})
+            await m.scan()
+            return await self._send(writer, 200, [s.state for s in m.speakers.values()])
+        if path.startswith("/api/speakers/"):
+            parts = path.split("/")
+            if len(parts) != 5 or method != "POST":
+                return await self._send(writer, 405, {"error": "Use POST /api/speakers/<id>/<action>"})
+            spk = m.speakers.get(parts[3])
+            if not spk:
+                return await self._send(writer, 404, {"error": "Unknown speaker"})
+            try:
+                payload = json.loads(body or b"{}")
+                if not isinstance(payload, dict) or set(payload) - {"value"}:
+                    raise ValueError("Expected JSON object with value")
+                value = validate_command(parts[4], payload.get("value"))
+                await asyncio.wait_for(spk.command(parts[4], value), 20)
+            except (ValueError, TypeError, AttributeError) as e:
+                return await self._send(writer, 400, {"error": str(e)})
+            except (ConnectionError, OSError, asyncio.TimeoutError):
+                return await self._send(writer, 503, {"error": "Speaker unreachable or offline"})
+            return await self._send(writer, 200, spk.state)
+        if path.startswith("/api/"):
+            return await self._send(writer, 404, {"error": "Not found"})
+        if method != "GET":
+            return await self._send(writer, 405, {"error": "Method not allowed"})
+        return await self._static(path, writer)
+
+    async def _static(self, path, writer):
+        rel = "index.html" if path in ("", "/") else path.lstrip("/")
+        f = (WEB_ROOT / rel).resolve()
+        if WEB_ROOT.resolve() not in f.parents or not f.is_file():
+            return await self._send(writer, 404, b"not found", "text/plain")
+        ctype = mimetypes.guess_type(f.name)[0] or "application/octet-stream"
+        if f.suffix == ".webmanifest":
+            ctype = "application/manifest+json"
+        if ctype.startswith("text/") or ctype.endswith(("javascript", "json")):
+            ctype += "; charset=utf-8"
+        await self._send(writer, 200, f.read_bytes(), ctype)
+
+    async def _events(self, writer):
+        self._events_count += 1
+        q = self.manager.subscribe()
+        try:
+            writer.write(("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n"
+                          "Cache-Control: no-store\r\nConnection: keep-alive\r\n" + SECURITY_HEADERS
+                          + "\r\nretry: 3000\n\n").encode())
+            for s in list(self.manager.speakers.values()):
+                q.put_nowait({"type": "state", "id": s.id, "state": s.state})
+            while True:
+                try:
+                    ev = await asyncio.wait_for(q.get(), 15)
+                    writer.write(b"data: " + json.dumps(ev, ensure_ascii=False).encode() + b"\n\n")
+                except asyncio.TimeoutError:
+                    writer.write(b": ping\n\n")
+                await asyncio.wait_for(writer.drain(), 5)
+        except (ConnectionError, OSError, asyncio.TimeoutError):
+            pass
+        finally:
+            self.manager.unsubscribe(q)
+            self._events_count -= 1

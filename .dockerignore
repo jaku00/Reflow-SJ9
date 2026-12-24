@@ -1,0 +1,6 @@
+**
+!Dockerfile
+!musicflow/
+!musicflow/**
+**/__pycache__
+**/*.pyc

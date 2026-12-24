@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Reflow · Music Flow</title>
+<meta name="description" content="Local control for LG Music Flow speakers">
+<meta name="theme-color" content="#0b0b0d">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Reflow">
+<meta name="format-detection" content="telephone=no">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="stylesheet" href="app.css">
+<link rel="stylesheet" href="theme.css">
+</head>
+<body>
+
+<!-- Icônes au trait (style Lucide, 1,7 px, currentColor) -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="i-play" viewBox="0 0 24 24"><path d="M7 4.5v15a1 1 0 0 0 1.5.9l12-7.5a1 1 0 0 0 0-1.8l-12-7.5A1 1 0 0 0 7 4.5z"/></symbol>
+    <symbol id="i-pause" viewBox="0 0 24 24"><rect x="6" y="4.5" width="4" height="15" rx="1.2"/><rect x="14" y="4.5" width="4" height="15" rx="1.2"/></symbol>
+    <symbol id="i-prev" viewBox="0 0 24 24"><path d="M19 19.5 9 12l10-7.5v15z"/><path d="M5 5v14"/></symbol>
+    <symbol id="i-next" viewBox="0 0 24 24"><path d="m5 4.5 10 7.5-10 7.5v-15z"/><path d="M19 5v14"/></symbol>
+    <symbol id="i-vol" viewBox="0 0 24 24"><path d="M11 5 6 9H3v6h3l5 4V5z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M18.5 5.5a9.5 9.5 0 0 1 0 13"/></symbol>
+    <symbol id="i-mute" viewBox="0 0 24 24"><path d="M11 5 6 9H3v6h3l5 4V5z"/><path d="m22 9-6 6"/><path d="m16 9 6 6"/></symbol>
+    <symbol id="i-fond" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 0 0 18z" fill="currentColor"/></symbol>
+    <symbol id="i-scan" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.6-6.4"/><path d="M21 4v5h-5"/></symbol>
+    <symbol id="i-note" viewBox="0 0 24 24"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></symbol>
+    <symbol id="i-wifi" viewBox="0 0 24 24"><path d="M2 8.8a15 15 0 0 1 20 0"/><path d="M5 12.6a10 10 0 0 1 14 0"/><path d="M8.5 16.4a5 5 0 0 1 7 0"/><path d="M12 20h.01"/></symbol>
+    <symbol id="i-bt" viewBox="0 0 24 24"><path d="m7 7 10 10-5 5V2l5 5L7 17"/></symbol>
+    <symbol id="i-jack" viewBox="0 0 24 24"><path d="M12 2v5"/><path d="M9 7h6v6a3 3 0 0 1-6 0V7z"/><path d="M12 16v6"/></symbol>
+    <symbol id="i-optical" viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="12" rx="3"/><circle cx="12" cy="12" r="2.5"/></symbol>
+    <symbol id="i-cloud" viewBox="0 0 24 24"><path d="M7 18a4 4 0 0 1-.6-8 6 6 0 0 1 11.6-1.5A4.5 4.5 0 0 1 17.5 18H7z"/></symbol>
+    <symbol id="i-tv" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="13" rx="2"/><path d="M8 21h8"/><path d="M12 17v4"/></symbol>
+    <symbol id="i-cast" viewBox="0 0 24 24"><path d="M2 8V6a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-6"/><path d="M2 12a9 9 0 0 1 8 8"/><path d="M2 16a5 5 0 0 1 4 4"/><path d="M2 20h.01"/></symbol>
+    <symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0"/><path d="M12 17v5"/></symbol>
+    <symbol id="i-usb" viewBox="0 0 24 24"><path d="M12 22V4"/><path d="m9 7 3-3 3 3"/><path d="M12 15 8 12V9"/><path d="m12 13 4-3V7"/></symbol>
+    <symbol id="i-alarm" viewBox="0 0 24 24"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2 2"/><path d="M5 3 2 6"/><path d="m22 6-3-3"/></symbol>
+    <symbol id="i-airplay" viewBox="0 0 24 24"><path d="M5 17H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-1"/><path d="m12 15 5 6H7l5-6z"/></symbol>
+    <symbol id="i-ha" viewBox="0 0 24 24"><path d="M3 11 12 3l9 8"/><path d="M5 10v11h14V10"/><path d="M10 21v-6h4v6"/></symbol>
+    <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/></symbol>
+    <symbol id="i-log" viewBox="0 0 24 24"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6"/><path d="M8 13h8"/><path d="M8 17h6"/></symbol>
+    <symbol id="i-speaker" viewBox="0 0 24 24"><rect x="5" y="2" width="14" height="20" rx="3"/><circle cx="12" cy="14" r="4"/><path d="M12 6h.01"/></symbol>
+  </defs>
+</svg>
+
+<div id="fond" class="f-minuit anime"></div>
+
+<main class="page">
+  <!-- Barre du haut -->
+  <header class="barre-haut" id="barre">
+    <span class="marque"><i>R</i>Reflow</span>
+    <nav class="menus" id="speakers" aria-label="Speakers"></nav>
+    <div class="droite">
+      <span class="heure k" id="heure"></span>
+      <button class="bouton-rond" id="scan" aria-label="Refresh speaker" title="Refresh speaker"><svg class="ico-15"><use href="#i-scan"/></svg></button>
+      <button class="bouton-rond" id="bouton-fond" aria-label="Change background" aria-expanded="false" title="Background"><svg class="ico-15"><use href="#i-fond"/></svg></button>
+    </div>
+    <div class="choix-fond verre-fort" id="choix-fond"></div>
+  </header>
+
+  <!-- En-tête de l'enceinte -->
+  <section class="accueil apparait">
+    <div class="accueil-texte">
+      <h1 id="name">Music Flow</h1>
+      <p id="meta">Looking for speaker…</p>
+    </div>
+    <span class="pilule" id="etat"><i class="dot attente"></i><span>Connecting…</span></span>
+  </section>
+
+  <section class="carte vide" id="empty">
+    <span class="lbl">No speaker</span>
+    <p class="discret">Checking the configured speaker IP. Verify it is powered on and reachable, then refresh.</p>
+  </section>
+
+  <div class="mise-en-page" id="speaker" hidden>
+    <!-- Playback -->
+    <section class="carte lecteur" aria-label="Playback">
+      <span class="lbl">Playback</span>
+      <div class="pochette" id="artwork"><svg class="pochette-ic"><use href="#i-note" id="art-glyph"/></svg></div>
+      <div class="titre-piste">
+        <b id="title">—</b>
+        <span class="discret" id="subtitle"></span>
+      </div>
+      <div class="transport">
+        <button class="bouton-rond grand-rond" data-act="previous" aria-label="Previous"><svg><use href="#i-prev"/></svg></button>
+        <button class="bouton-lecture" id="playpause" aria-label="Playback"><svg><use href="#i-play" id="pp-glyph"/></svg></button>
+        <button class="bouton-rond grand-rond" data-act="next" aria-label="Next"><svg><use href="#i-next"/></svg></button>
+      </div>
+      <div class="volume">
+        <button class="bouton-rond" id="mute" aria-label="Mute" aria-pressed="false"><svg class="ico-16"><use href="#i-vol" id="mute-glyph"/></svg></button>
+        <div class="curseur" id="volume" aria-label="Volume"></div>
+        <span class="vol-valeur k" id="volval">0</span>
+      </div>
+      <div class="ligne">
+        <button type="button" class="bouton" id="open-url">Internet radio / favorites</button>
+        <button type="button" class="bouton" data-act="stop">Stop</button>
+      </div>
+    </section>
+
+    <div class="colonne">
+      <!-- Sources -->
+      <section>
+        <h2>Source</h2>
+        <div class="tuiles" id="functions" role="radiogroup" aria-label="Source"></div>
+      </section>
+
+      <!-- Son -->
+      <section class="carte">
+        <span class="lbl">Sound</span>
+        <div class="puces" id="presets" role="radiogroup" aria-label="Equalizer preset"></div>
+        <div class="reglage"><span>Bass</span><div class="curseur" id="bass" aria-label="Bass"></div><output class="k" id="bassval">0</output></div>
+        <div class="reglage"><span>Treble</span><div class="curseur" id="treble" aria-label="Treble"></div><output class="k" id="trebleval">0</output></div>
+        <div class="reglage"><span>Balance</span><div class="curseur" id="balance" aria-label="Balance"></div><output class="k" id="balanceval">0</output></div>
+      </section>
+
+      <!-- Enceinte -->
+      <section class="carte">
+        <span class="lbl">Speaker</span>
+        <div class="ligne">
+          <span>Indicator light</span>
+          <label class="interrupteur"><input type="checkbox" id="led" role="switch" aria-label="Indicator light"><i></i></label>
+        </div>
+        <div class="ligne">
+          <span>Sleep timer</span>
+          <label class="champ champ-court">
+            <select id="sleep" aria-label="Sleep timer">
+              <option value="0">Off</option><option value="15">15 min</option><option value="30">30 min</option>
+              <option value="60">1 h</option><option value="90">1 h 30</option><option value="120">2 h</option>
+            </select>
+          </label>
+        </div>
+        <form class="ligne" id="rename-form">
+          <label for="rename">Name</label>
+          <span class="champ champ-court"><input id="rename" maxlength="30" autocomplete="off" enterkeyhint="done"></span>
+        </form>
+      </section>
+
+      <!-- About -->
+      <section class="carte">
+        <span class="lbl">About</span>
+        <table class="infos">
+          <tr><th scope="row">Model</th><td class="k" id="about-model">—</td></tr>
+          <tr><th scope="row">Connection</th><td id="about-network">—</td></tr>
+          <tr><th scope="row">IP address</th><td class="k" id="about-ip">—</td></tr>
+          <tr><th scope="row">Firmware</th><td class="k" id="about-fw">—</td></tr>
+        </table>
+      </section>
+    </div>
+  </div>
+
+</main>
+
+<!-- Panneaux -->
+<div class="panneau" id="sheet-url" role="dialog" aria-modal="true" aria-labelledby="sheet-url-title" hidden>
+  <div class="panneau-voile" data-close></div>
+  <div class="panneau-corps verre-fort">
+    <div class="poignee" aria-hidden="true"></div>
+    <div class="panneau-tete">
+      <h2 id="sheet-url-title">Internet radio</h2>
+      <button class="bouton" data-close>Close</button>
+    </div>
+    <form id="url-form" class="panneau-contenu">
+      <label class="champ"><input id="url" type="url" inputmode="url" placeholder="https://…/stream.mp3" autocomplete="off" enterkeyhint="go" aria-label="Audio URL"></label>
+      <p class="discret petit">Enter a direct audio stream URL. Your speaker must be able to reach it.</p>
+      <button type="submit" class="bouton plein">Play on speaker</button>
+      <label class="champ"><input id="station-name" maxlength="80" placeholder="Station name (optional)" aria-label="Station name"></label>
+      <button type="button" class="bouton" id="save-station">Save favorite</button>
+      <div id="radio-favorites" class="radio-favorites" aria-label="Radio favorites"></div>
+    </form>
+  </div>
+</div>
+
+<div class="bulle-info verre-fort" id="hud" role="status" aria-live="polite"></div>
+
+<script src="theme.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

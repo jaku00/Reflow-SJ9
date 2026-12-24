@@ -1,0 +1,461 @@
+"use strict";
+// Reflow — web interface. Background and pointer effects: theme.js.
+
+const $ = (id) => document.getElementById(id);
+const calme = matchMedia("(prefers-reduced-motion: reduce)");
+const speakers = new Map();
+let meta = { functions: {}, eq_presets: {} };
+let current = null;
+let preferred = null; // dernière enceinte choisie, restaurée dès qu'elle réapparaît
+try { preferred = localStorage.getItem("mf.speaker"); } catch (e) { /* navigation privée */ }
+
+document.addEventListener("touchstart", () => {}, { passive: true }); // active :active sur iOS
+
+/* ================================================================== mouvement
+   Ressort amorti critique (aucun rebond, comme le veut la DA) ; repart de la valeur courante,
+   donc interruptible à tout moment. */
+function spring({ from, to, velocity = 0, response = 0.35, precision = 0.5, onUpdate, onDone }) {
+  if (calme.matches) { onUpdate(to); onDone && onDone(); return { stop() {} }; }
+  const k = (2 * Math.PI / response) ** 2, c = (4 * Math.PI) / response; // amortissement 1
+  const st = { value: from, velocity, stop() { cancelAnimationFrame(raf); } };
+  let last = performance.now();
+  let raf = requestAnimationFrame(function frame(now) {
+    const dt = Math.min(0.064, (now - last) / 1000); last = now;
+    const n = Math.max(1, Math.ceil(dt / 0.004)), h = dt / n;
+    for (let i = 0; i < n; i++) { st.velocity += (-k * (st.value - to) - c * st.velocity) * h; st.value += st.velocity * h; }
+    if (Math.abs(st.value - to) < precision && Math.abs(st.velocity) < precision * 10) { onUpdate(to); onDone && onDone(); return; }
+    onUpdate(st.value);
+    raf = requestAnimationFrame(frame);
+  });
+  return st;
+}
+const project = (v, d = 0.998) => (v / 1000) * d / (1 - d);           // élan d'un geste
+const elastique = (over, dim, c = 0.55) => (over * dim * c) / (dim + c * Math.abs(over));
+function vitesse(points) {
+  const now = performance.now(), r = points.filter((p) => now - p.t < 100);
+  if (r.length < 2) return 0;
+  const a = r[0], b = r[r.length - 1];
+  return b.t > a.t ? ((b.v - a.v) / (b.t - a.t)) * 1000 : 0;
+}
+
+/* ================================================================== curseur
+   Glisser relatif (respecte l'endroit saisi), appui court = saut, résistance aux extrémités, clavier. */
+class Curseur {
+  constructor(el, { min = 0, max = 100, step = 1, centre = null, format, onInput, onChange }) {
+    Object.assign(this, { el, min, max, step, centre, format, onInput, onChange, value: min, actif: false });
+    el.setAttribute("role", "slider"); el.tabIndex = 0;
+    el.setAttribute("aria-valuemin", min); el.setAttribute("aria-valuemax", max);
+    el.innerHTML = '<div class="curseur-piste"><div class="curseur-plein"></div>' +
+      (centre !== null ? '<div class="curseur-centre"></div>' : "") + '<div class="curseur-bouton"></div></div>';
+    this.piste = el.firstChild;
+    this.plein = this.piste.querySelector(".curseur-plein");
+    this.bouton = this.piste.querySelector(".curseur-bouton");
+    el.addEventListener("pointerdown", (e) => this.down(e));
+    el.addEventListener("pointermove", (e) => this.move(e));
+    el.addEventListener("pointerup", (e) => this.up(e));
+    el.addEventListener("pointercancel", (e) => this.up(e));
+    el.addEventListener("keydown", (e) => this.key(e));
+    this.render();
+  }
+  clamp(v) { return Math.min(this.max, Math.max(this.min, Math.round((v - this.min) / this.step) * this.step + this.min)); }
+  set(v) { if (this.actif || v == null) return; this.value = this.clamp(v); this.render(); }
+  render() {
+    const span = this.max - this.min, p = (this.value - this.min) / span;
+    const c = this.centre === null ? 0 : (this.centre - this.min) / span;
+    this.plein.style.left = Math.min(p, c) * 100 + "%";
+    this.plein.style.width = Math.abs(p - c) * 100 + "%";
+    this.bouton.style.left = p * 100 + "%";
+    this.el.setAttribute("aria-valuenow", this.value);
+    this.el.setAttribute("aria-valuetext", this.format ? this.format(this.value) : String(this.value));
+  }
+  emit(v, fin) {
+    if (v !== this.value) { this.value = v; this.render(); this.onInput && this.onInput(v); }
+    if (fin) this.onChange && this.onChange(this.value);
+  }
+  etirer(px, cote) {
+    this.piste.style.transformOrigin = cote < 0 ? "right center" : "left center";
+    this.piste.style.transform = px ? `scaleX(${1 + px / this.largeur})` : "";
+  }
+  down(e) {
+    if (e.button > 0) return;
+    this.el.setPointerCapture(e.pointerId);
+    this.anim && this.anim.stop(); this.etirer(0);
+    const r = this.piste.getBoundingClientRect();
+    Object.assign(this, { actif: true, largeur: r.width, gauche: r.left, x0: e.clientX, v0: this.value, t0: performance.now(), bouge: false });
+    this.el.classList.add("actif");
+  }
+  move(e) {
+    if (!this.actif) return;
+    const dx = e.clientX - this.x0;
+    if (Math.abs(dx) > 3) this.bouge = true;
+    if (!this.bouge) return;
+    const span = this.max - this.min, brut = this.v0 + (dx / this.largeur) * span;
+    const over = brut < this.min ? brut - this.min : brut > this.max ? brut - this.max : 0;
+    this.depasse = elastique((over / span) * this.largeur, this.largeur);
+    this.etirer(Math.abs(this.depasse), Math.sign(over));
+    this.emit(this.clamp(brut), false);
+  }
+  up(e) {
+    if (!this.actif) return;
+    this.actif = false; this.el.classList.remove("actif");
+    if (!this.bouge && performance.now() - this.t0 < 350 && e.type === "pointerup") {
+      this.emit(this.clamp(this.min + ((e.clientX - this.gauche) / this.largeur) * (this.max - this.min)), false);
+    }
+    if (this.depasse) {
+      const cote = Math.sign(this.depasse);
+      this.anim = spring({ from: Math.abs(this.depasse), to: 0, response: 0.3, precision: 0.2, onUpdate: (v) => this.etirer(v, cote) });
+      this.depasse = 0;
+    }
+    this.emit(this.value, true);
+  }
+  key(e) {
+    const grand = (this.max - this.min) / 10;
+    const pas = { ArrowRight: this.step, ArrowUp: this.step, ArrowLeft: -this.step, ArrowDown: -this.step, PageUp: grand, PageDown: -grand };
+    let v;
+    if (e.key in pas) v = this.value + pas[e.key];
+    else if (e.key === "Home") v = this.min;
+    else if (e.key === "End") v = this.max;
+    else return;
+    e.preventDefault();
+    this.emit(this.clamp(v), true);
+  }
+}
+
+/* ================================================================== panneau du bas
+   Suit le doigt, se ferme en le tirant avec élan, interruptible. */
+class Panneau {
+  constructor(el) {
+    this.el = el; this.corps = el.querySelector(".panneau-corps"); this.voile = el.querySelector(".panneau-voile"); this.y = 0;
+    el.querySelectorAll("[data-close]").forEach((b) => b.addEventListener("click", () => this.fermer()));
+    el.addEventListener("keydown", (e) => e.key === "Escape" && this.fermer());
+    for (const t of ["pointerdown", "pointermove", "pointerup", "pointercancel"]) this.corps.addEventListener(t, (e) => this[t](e));
+  }
+  placer(y) {
+    this.y = y;
+    this.corps.style.transform = `translateY(${y}px)`;
+    this.voile.style.opacity = Math.max(0, Math.min(1, 1 - y / this.h));
+  }
+  animer(to, v, fin) { this.anim && this.anim.stop(); this.anim = spring({ from: this.y, to, velocity: v, onUpdate: (y) => this.placer(y), onDone: fin }); }
+  ouvrir(focus) {
+    this.retour = document.activeElement;
+    this.el.hidden = false; this.h = this.corps.offsetHeight; this.placer(this.h);
+    this.animer(0, 0, () => focus && focus.focus());
+    document.body.style.overflow = "hidden";
+  }
+  fermer(v = 0) {
+    this.animer(this.h, v, () => {
+      this.el.hidden = true; document.body.style.overflow = "";
+      this.retour && this.retour.focus && this.retour.focus();
+    });
+  }
+  pointerdown(e) {
+    if (e.target.closest("input, button, select, a, .defile, .radio-favorites")) return;
+    this.anim && this.anim.stop();
+    this.corps.setPointerCapture(e.pointerId);
+    this.geste = { y0: this.y, p0: e.clientY, pts: [{ t: performance.now(), v: e.clientY }] };
+  }
+  pointermove(e) {
+    if (!this.geste) return;
+    const g = this.geste; g.pts.push({ t: performance.now(), v: e.clientY }); if (g.pts.length > 8) g.pts.shift();
+    const y = g.y0 + e.clientY - g.p0;
+    this.placer(y < 0 ? elastique(y, this.h) : y);
+  }
+  pointerup() {
+    if (!this.geste) return;
+    const v = vitesse(this.geste.pts); this.geste = null;
+    if (this.y + project(v) > this.h * 0.45) this.fermer(v); else this.animer(0, v);
+  }
+  pointercancel(e) { this.pointerup(e); }
+}
+
+/* ================================================================== API */
+async function api(path, body) {
+  const res = await fetch("api/" + path, {
+    method: body === undefined ? "GET" : "POST",
+    headers: { "Content-Type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || res.statusText);
+  return data;
+}
+async function cmd(action, value) {
+  if (!current) { bulle("No speaker selected"); return false; }
+  try {
+    const state = await api(`speakers/${encodeURIComponent(current)}/${action}`, { value });
+    if (state && state.id) update(state);
+    return true;
+  } catch (e) {
+    bulle(/unreachable|offline/.test(e.message) ? "Speaker offline" : "Error: " + e.message);
+    return false;
+  }
+}
+function limite(fn, ms = 150) {
+  let last = 0, timer = null, attente;
+  return (v) => {
+    attente = v;
+    const w = last + ms - Date.now();
+    if (w <= 0) { last = Date.now(); fn(v); }
+    else if (!timer) timer = setTimeout(() => { timer = null; last = Date.now(); fn(attente); }, w);
+  };
+}
+
+/* ================================================================== bulle d'information */
+let bulleTimer, bulleFixe = false;
+function bulle(texte, fixe = false) {
+  const el = $("hud");
+  clearTimeout(bulleTimer); bulleFixe = fixe;
+  el.textContent = texte; el.classList.add("visible");
+  if (!fixe) bulleTimer = setTimeout(() => el.classList.remove("visible"), 2400);
+}
+function bulleCacher() { if (bulleFixe) { bulleFixe = false; $("hud").classList.remove("visible"); } }
+
+/* ================================================================== temps réel */
+let connTimer;
+function connecter() {
+  const es = new EventSource("api/events");
+  es.onopen = () => { clearTimeout(connTimer); bulleCacher(); };
+  es.onerror = () => { clearTimeout(connTimer); connTimer = setTimeout(() => bulle("Connecting to server…", true), 1500); };
+  es.onmessage = (ev) => {
+    const m = JSON.parse(ev.data);
+    if (m.type === "state") update(m.state);
+  };
+}
+function update(state) {
+  speakers.set(state.id, state);
+  if (preferred && speakers.has(preferred)) current = preferred;
+  else if (!current || !speakers.has(current)) current = state.id;
+  renderEnceintes();
+  if (state.id === current) render();
+}
+
+/* ================================================================== affichage */
+const ICONES = { 0: "wifi", 1: "bt", 2: "jack", 3: "jack", 4: "optical", 5: "cloud", 6: "tv", 7: "tv", 8: "note", 9: "optical",
+  10: "tv", 11: "tv", 12: "tv", 13: "mic", 14: "cast", 15: "optical", 16: "optical", 17: "usb", 200: "alarm" };
+const icone = (f) => "#i-" + (ICONES[f] || "note");
+const nomSource = (f) => meta.functions[f] || "Source " + f;
+const signe = (n) => (n > 0 ? "+" : "") + n;
+const nb = (x) => (window.reflowTheme && window.reflowTheme.nb ? window.reflowTheme.nb(x) : String(x));
+
+function renderEnceintes() {
+  const nav = $("speakers");
+  const liste = [...speakers.values()];
+  nav.replaceChildren(...(liste.length < 2 ? [] : liste.map((s) => {
+    const b = document.createElement("button");
+    if (s.id === current) b.setAttribute("aria-current", "page");
+    b.innerHTML = `<i class="dot ${s.online ? "ok" : "ko"}"></i>`;
+    b.append(s.name);
+    b.onclick = () => { current = preferred = s.id; try { localStorage.setItem("mf.speaker", s.id); } catch (e) { /* */ } renderEnceintes(); render(); };
+    return b;
+  })));
+}
+
+function render() {
+  const s = speakers.get(current);
+  $("empty").hidden = !!s;
+  $("speaker").hidden = !s;
+  const etat = $("etat");
+  if (!s) {
+    $("name").textContent = "Music Flow";
+    $("meta").textContent = "Looking for speaker…";
+    etat.innerHTML = '<i class="dot attente"></i><span>Searching…</span>';
+    return;
+  }
+  document.title = `${s.name} · Music Flow`;
+  $("name").textContent = s.name;
+  $("meta").textContent = [s.model, { Wired: "wired", Wireless: "Wi-Fi", Mesh: "mesh" }[s.network] || s.network, s.host].filter(Boolean).join(" · ");
+  etat.innerHTML = s.online ? '<i class="dot ok vivant"></i><span>Online</span>' : '<i class="dot ko"></i><span>Offline</span>';
+  $("speaker").classList.toggle("hors-ligne", !s.online);
+
+  // lecture
+  const play = s.play || {};
+  const joue = play.state === "playing" || play.state === "buffering";
+  const source = nomSource(s.function);
+  $("title").textContent = play.title || play.app || source;
+  const etats = { playing: "playing", buffering: "buffering…", paused: "paused", stopped: "stopped", error: "error" };
+  $("subtitle").textContent = play.title ? [play.artist, play.album].filter(Boolean).join(" — ") : [play.app ? source : "", etats[play.state] || ""].filter(Boolean).join(" · ");
+  const poch = $("artwork");
+  const image = false; // no speaker-supplied external artwork requests
+  poch.classList.toggle("avec-image", image);
+  poch.classList.toggle("en-lecture", joue);
+  poch.style.backgroundImage = "";
+  $("art-glyph").setAttribute("href", icone(s.function));
+  $("pp-glyph").setAttribute("href", joue ? "#i-pause" : "#i-play");
+  $("playpause").setAttribute("aria-label", joue ? "Pause" : "Play");
+
+  // volume
+  curseurs.volume.set(s.volume);
+  if (!curseurs.volume.actif) $("volval").textContent = nb(s.volume);
+  $("mute").setAttribute("aria-pressed", !!s.muted);
+  $("mute-glyph").setAttribute("href", s.muted ? "#i-mute" : "#i-vol");
+
+  // sources
+  $("functions").replaceChildren(...(s.functions || []).map((f) => {
+    const b = document.createElement("button");
+    b.className = "tuile incline lueur";
+    b.setAttribute("role", "radio");
+    b.setAttribute("aria-checked", f === s.function);
+    b.innerHTML = `<span class="ic"><svg class="ico-20"><use href="${icone(f)}"/></svg></span><span><b></b><small></small></span>`;
+    b.querySelector("b").textContent = nomSource(f);
+    b.querySelector("small").textContent = f === s.function ? "active" : "available";
+    b.onclick = () => { if (f !== s.function) cmd("function", f); };
+    return b;
+  }));
+
+  // son
+  const eq = s.eq || {};
+  $("presets").replaceChildren(...(s.eq_presets || []).map((e) => {
+    const b = document.createElement("button");
+    b.className = "puce";
+    b.setAttribute("role", "radio");
+    b.setAttribute("aria-checked", e === eq.currenteq);
+    b.textContent = meta.eq_presets[e] || "EQ " + e;
+    b.onclick = () => cmd("eq_preset", e);
+    return b;
+  }));
+  for (const [id, cle, c] of [["bass", "bass", 6], ["treble", "treble", 6], ["balance", "lrbal", 20]]) {
+    if (eq[cle] === undefined) continue;
+    curseurs[id].set(eq[cle]);
+    if (!curseurs[id].actif) $(id + "val").textContent = signe(eq[cle] - c);
+  }
+
+  // enceinte et à propos
+  $("led").checked = !!s.led;
+  $("sleep").value = String(s.sleep || 0);
+  if (document.activeElement !== $("rename")) $("rename").value = s.name;
+  $("about-model").textContent = s.model || "—";
+  $("about-network").textContent = { Wired: "Wired", Wireless: "Wi-Fi", Mesh: "Mesh" }[s.network] || s.network || "—";
+  $("about-ip").textContent = s.host || "—";
+  $("about-fw").textContent = s.firmware || "—";
+}
+
+/* ================================================================== barre du haut : heure et fonds */
+const FONDS = [
+  ["Gradients", [["minuit", "Minuit"], ["aurore", "Aurore"], ["maillage", "Maillage"], ["prisme", "Prisme"], ["ocean", "Océan"],
+                ["lagon", "Lagon"], ["emeraude", "Émeraude"], ["rose", "Rose"], ["ambre", "Ambre"], ["crepuscule", "Crépuscule"], ["brume", "Brume"]]],
+  ["Simple", [["degrade", "Gris bleuté"], ["graphite", "Graphite"], ["noir", "Noir"]]],
+  ["Shapes", [["voiles", "Voiles"], ["voiles-nuit", "Nuit"], ["voiles-graphite", "Ardoise"], ["neon", "Néon"], ["neon-bleu", "Néon bleu"]]],
+];
+const memo = (k, v) => { try { if (v === undefined) return localStorage.getItem(k); localStorage.setItem(k, v); } catch (e) { return null; } };
+function initFonds() {
+  const choix = $("choix-fond"), bouton = $("bouton-fond");
+  const actuel = memo("reflow-fond") || "minuit";
+  let anime = memo("reflow-fond-anime") !== "0";
+  choix.innerHTML = FONDS.map(([titre, l]) => `<h4>${titre}</h4><div class="grille-f">${l.map(([id, nom]) =>
+    `<button data-fond="${id}" class="f-${id}${id === actuel ? " actif" : ""}" aria-label="Fond ${nom}"><span>${nom}</span></button>`).join("")}</div>`).join("") +
+    `<label><input type="checkbox" id="fond-anime" ${anime ? "checked" : ""}> Slow animated gradient</label>`;
+  bouton.onclick = (e) => { e.stopPropagation(); bouton.setAttribute("aria-expanded", choix.classList.toggle("ouvert")); };
+  document.addEventListener("click", (e) => { if (!choix.contains(e.target)) { choix.classList.remove("ouvert"); bouton.setAttribute("aria-expanded", "false"); } });
+  choix.onclick = (e) => {
+    const b = e.target.closest("button[data-fond]"); if (!b) return;
+    window.reflowTheme.fond(b.dataset.fond, anime);
+    choix.querySelectorAll("button[data-fond]").forEach((x) => x.classList.toggle("actif", x === b));
+  };
+  $("fond-anime").onchange = (e) => {
+    anime = e.target.checked; memo("reflow-fond-anime", anime ? "1" : "0");
+    window.reflowTheme.fond(memo("reflow-fond") || "minuit", anime);
+  };
+  const heure = () => { $("heure").textContent = new Date().toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" }); };
+  heure(); setInterval(heure, 15000);
+}
+
+/* ================================================================== branchements */
+const envoyerVolume = limite((v) => cmd("volume", v));
+const curseurs = {
+  volume: new Curseur($("volume"), { format: (v) => v + " %", onInput: (v) => { $("volval").textContent = nb(v); envoyerVolume(v); }, onChange: envoyerVolume }),
+};
+for (const [id, max, c] of [["bass", 12, 6], ["treble", 12, 6], ["balance", 40, 20]]) {
+  curseurs[id] = new Curseur($(id), { min: 0, max, centre: c, format: (v) => signe(v - c),
+    onInput: (v) => { $(id + "val").textContent = signe(v - c); }, onChange: (v) => cmd(id, v) });
+}
+
+$("mute").onclick = () => { const s = speakers.get(current); if (s) cmd("mute", !s.muted); };
+$("playpause").onclick = () => {
+  const s = speakers.get(current); if (!s) return;
+  const joue = s.play && (s.play.state === "playing" || s.play.state === "buffering");
+  $("artwork").classList.toggle("en-lecture", !joue); // réponse immédiate, le serveur confirme ensuite
+  cmd(joue ? "pause" : "play");
+};
+document.querySelectorAll("[data-act]").forEach((b) => (b.onclick = () => cmd(b.dataset.act)));
+$("led").onchange = (e) => cmd("led", e.target.checked);
+$("sleep").onchange = (e) => { cmd("sleep", +e.target.value); bulle(+e.target.value ? "Sleep timer set" : "Sleep timer off"); };
+$("rename-form").onsubmit = (e) => { e.preventDefault(); $("rename").blur(); };
+$("rename").addEventListener("change", () => {
+  const v = $("rename").value.trim(), s = speakers.get(current);
+  if (v && s && v !== s.name) cmd("rename", v);
+});
+
+const panneauUrl = new Panneau($("sheet-url"));
+$("open-url").onclick = () => panneauUrl.ouvrir($("url"));
+const stationKey = "reflow.local.radio.v1";
+let stations = [];
+try {
+  const saved = JSON.parse(localStorage.getItem(stationKey) || "[]");
+  if (Array.isArray(saved)) stations = saved.filter(s => s && typeof s.name === "string" && typeof s.url === "string").slice(0, 100);
+} catch (_) {}
+function validStream(value) {
+  try {
+    const u = new URL(value);
+    return value.length <= 4096 && !/\s/.test(value) && ["http:", "https:"].includes(u.protocol) && !u.username && !u.password;
+  } catch (_) { return false; }
+}
+function persistStations() {
+  try { localStorage.setItem(stationKey, JSON.stringify(stations)); return true; }
+  catch (_) { bulle("Favorites could not be saved in this browser"); return false; }
+}
+async function playStation(url) {
+  if (!validStream(url)) { bulle("Enter a direct HTTP(S) stream URL"); return; }
+  if (await cmd("play_url", url)) {
+    panneauUrl.fermer();
+    bulle("Playback command sent to speaker");
+  }
+}
+function renderStations() {
+  const list = $("radio-favorites"); list.replaceChildren();
+  for (const [index, station] of stations.entries()) {
+    const row = document.createElement("div"); row.className = "ligne";
+    const play = document.createElement("button"); play.type = "button"; play.className = "bouton";
+    play.textContent = "▶ " + station.name; play.onclick = () => playStation(station.url);
+    const remove = document.createElement("button"); remove.type = "button"; remove.className = "bouton";
+    remove.textContent = "Remove"; remove.onclick = () => { stations.splice(index, 1); persistStations(); renderStations(); };
+    row.append(play, remove); list.append(row);
+  }
+}
+$("url-form").onsubmit = async (e) => {
+  e.preventDefault(); await playStation($("url").value.trim());
+};
+$("save-station").onclick = () => {
+  const url = $("url").value.trim();
+  if (!validStream(url)) { bulle("Enter a valid stream URL"); return; }
+  if (stations.length >= 100) { bulle("Favorite limit reached"); return; }
+  const name = $("station-name").value.trim() || new URL(url).hostname;
+  if (stations.some(s => s.url === url)) { bulle("Station already saved"); return; }
+  stations.push({ name, url }); persistStations(); renderStations();
+};
+renderStations();
+
+$("scan").onclick = async () => {
+  const b = $("scan"); b.classList.add("tourne");
+  try {
+    (await api("scan", {})).forEach(update);
+    const n = speakers.size;
+    bulle(n ? `${n} speaker${n > 1 ? "s" : ""} found` : "No speaker found");
+  } catch (e) { bulle("Refresh failed"); }
+  finally { b.classList.remove("tourne"); }
+};
+
+document.addEventListener("keydown", (e) => { // raccourcis clavier sur ordinateur
+  if (e.target !== document.body) return;
+  if (e.key === "ArrowUp") { e.preventDefault(); cmd("volume_up"); }
+  else if (e.key === "ArrowDown") { e.preventDefault(); cmd("volume_down"); }
+  else if (e.key === " ") { e.preventDefault(); $("playpause").click(); }
+});
+
+/* ================================================================== démarrage */
+initFonds();
+(async () => {
+  try { meta = await api("meta"); } catch (e) { /* le flux temps réel réessaiera */ }
+  try { (await api("speakers")).forEach(update); } catch (e) { /* */ }
+  render();
+  connecter();
+})();

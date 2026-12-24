@@ -1,0 +1,23 @@
+# Security review notes (2026-12-23)
+
+This is a scoped, static audit and prototype hardening, not formal certification.
+
+## Inputs
+- Reflow source ZIP SHA-256: a9607aff947c76a375049ffbf641629851bdfdad280561f548f7db068a86b09e
+- AirConnect master ZIP SHA-256: cf01317af95dd086a07bd31c674ba80b173e9cc2266bde4f9eb6c9768c8a7ae7
+- AirConnect 1.12.8 release ZIP SHA-256: c2564d91fa2f64b2c0a0d28fa3a1b8fd42f2f13e72b2662cc7e49fd0ef42e70b
+- AirCast x86_64 static SHA-256: 5a94296938c95bc4643f558f636d3b2f0f8548f038195fc7e30cee752eaff450
+- AirUPnP x86_64 static SHA-256: de9ae39eca0d717a99b280fb0aaf57772d9c084ad285f5b7b798471182457ac6
+Recorded hashes establish identity of inspected uploads, not authenticity. Release ZIP duplicates matched byte-for-byte.
+
+## Findings and remediation
+Original Reflow settings endpoint accepted an arbitrary executable path in AirPlay settings; launched without shell but still allowed external control of executable selection, arbitrary command execution not proven. It also exposed configurable arguments to AirConnect's unsafe C code. The local fork removes these modules, settings update route, process launch behavior and AirConnect downloads. It also removes Reflow-specific HA discovery, not the user's HA Music Assistant. Third-party Python crypto package is unnecessary; pure Python backend tested.
+
+AirConnect 1.12.8: source uses unsafe unbounded string copies and externally influenced formatting; updater replaces files without independent signature verification. AirCast includes OpenSSL 3.5.4, which has security fixes in later releases. Static dependency submodules missing; no AV, reproducible build, sandbox execution or exact dependency reachability assessment performed. Not included here. Future version must be separately reviewed and enabled only when needed.
+- https://github.com/philippe44/AirConnect/blob/master/CHANGELOG
+- https://cwe.mitre.org/data/definitions/73.html
+- https://cwe.mitre.org/data/definitions/134.html
+- https://www.openssl-library.org/news/openssl-3.5-notes/index.html
+
+## Remaining risk
+The service accepts unauthenticated control requests from the allowed LAN. It is not designed for WAN or guest access. Host networking removes network namespace isolation. User-allowed URLs may cause the speaker itself to make network requests; external artwork disabled on the UI. Legacy protocol encryption uses shared static key material and is not end-to-end authentication. Physical speaker behavior not known. Python base tag must be pinned/scanned for regular production use. Local tests are not a penetration test.
