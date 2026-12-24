@@ -4,10 +4,12 @@ import ipaddress
 import json
 import logging
 import mimetypes
+import os
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
 from .. import protocol as p
+from .relay import Relay, StreamError, destination
 
 _LOG = logging.getLogger(__name__)
 WEB_ROOT = Path(__file__).parent / "web"
@@ -41,7 +43,7 @@ def validate_command(action, value):
     elif action == "rename":
         if not isinstance(value, str) or not 1 <= len(value.strip()) <= 30 or any(ord(c) < 32 for c in value):
             raise ValueError("Invalid name")
-    elif action == "play_url":
+    elif action in ("play_url", "play_relay"):
         if not isinstance(value, str) or not 1 <= len(value) <= 4096 or any(c.isspace() or ord(c) < 32 for c in value):
             raise ValueError("Invalid stream URL")
         url = urlsplit(value)
@@ -65,6 +67,8 @@ class HttpServer:
         self._server = None
         self._conns = set()
         self._events_count = 0
+        self.relay_hosts = {h.strip().lower() for h in os.getenv("MUSICFLOW_RELAY_HOSTS", "").split(",") if h.strip()}
+        self.relay = None
 
     async def start(self):
         self._server = await asyncio.start_server(self._handle, self.host, self.port, limit=16384)
@@ -72,6 +76,9 @@ class HttpServer:
         return self
 
     async def stop(self):
+        if self.relay:
+            self.relay.close()
+            await asyncio.gather(self.relay.task, return_exceptions=True)
         if self._server:
             self._server.close()
             tasks = list(self._conns)
@@ -123,6 +130,14 @@ class HttpServer:
                 raise ValueError("Unexpected body")
             body = await asyncio.wait_for(reader.readexactly(length), 8) if length else b""
             path = unquote(urlsplit(target).path)
+            if path.startswith("/relay/"):
+                relay = self.relay
+                if (method not in ("GET", "HEAD") or str(peer) != self.manager.target[0]
+                        or not relay or relay.closed or target != relay.path):
+                    return await self._send(writer, 404, {"error": "Not found"})
+                if relay.clients >= 8:
+                    return await self._send(writer, 429, {"error": "Too many audio requests"})
+                return await relay.serve(writer, method, headers.get("range"))
             await self._route(method, path, body, writer)
         except (ValueError, asyncio.LimitOverrunError):
             await self._safe_error(writer, 400, "Invalid request")
@@ -150,6 +165,30 @@ class HttpServer:
                       f"{SECURITY_HEADERS}\r\n").encode() + data)
         await asyncio.wait_for(writer.drain(), 5)
 
+    async def _command(self, spk, action, value):
+        if action == "play_relay":
+            destination(value, self.relay_hosts)
+            if not spk.state["online"]:
+                raise ConnectionError
+        if action in ("play_relay", "play_url", "stop", "function", "next", "previous"):
+            if self.relay:
+                self.relay.close()
+                self.relay = None
+        if action != "play_relay":
+            return await spk.command(action, value)
+        relay = self.relay = Relay(value, self.relay_hosts)
+        try:
+            await asyncio.wait_for(relay.ready.wait(), 16)
+            if relay.closed or relay is not self.relay:
+                raise StreamError(relay.error or "Relay stopped")
+            await spk.command("play_url", f"http://{self.host}:{self.port}{relay.path}")
+        except asyncio.TimeoutError:
+            relay.close()
+            raise StreamError("Relay timed out") from None
+        except BaseException:
+            relay.close()
+            raise
+
     async def _route(self, method, path, body, writer):
         m = self.manager
         if path == "/api/events" and method == "GET":
@@ -157,7 +196,9 @@ class HttpServer:
                 return await self._send(writer, 429, {"error": "Too many event streams"})
             return await self._events(writer)
         if path == "/api/info" and method == "GET":
-            return await self._send(writer, 200, {"name": "Reflow Local", "version": "1.1.0-local.1", "airplay": False})
+            return await self._send(writer, 200, {"name": "Reflow Local", "version": "1.2.0-local.1",
+                "airplay": False, "relay_enabled": bool(self.relay_hosts),
+                "relay": self.relay.info() if self.relay else {"active": False}})
         if path == "/api/speakers" and method == "GET":
             return await self._send(writer, 200, [s.state for s in m.speakers.values()])
         if path == "/api/meta" and method == "GET":
@@ -180,7 +221,9 @@ class HttpServer:
                 if not isinstance(payload, dict) or set(payload) - {"value"}:
                     raise ValueError("Expected JSON object with value")
                 value = validate_command(parts[4], payload.get("value"))
-                await asyncio.wait_for(spk.command(parts[4], value), 20)
+                await asyncio.wait_for(self._command(spk, parts[4], value), 20)
+            except StreamError as e:
+                return await self._send(writer, 502, {"error": str(e)})
             except (ValueError, TypeError, AttributeError) as e:
                 return await self._send(writer, 400, {"error": str(e)})
             except (ConnectionError, OSError, asyncio.TimeoutError):

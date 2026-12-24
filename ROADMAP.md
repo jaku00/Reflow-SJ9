@@ -5,7 +5,7 @@
 - Fixed NAS/speaker configuration, restrictive request parsing/URL validation, container hardening, no app-level external binary fetch.
 - Existing web control UI with local browser radio favorites, direct URL dispatch, stop, volume and online state.
 - Mock speaker tests including direct LOCAL_PLAY_URL message, network/Host/Origin checks and invalid inputs.
-- Next: run the isolated Docker check in README.md, verify the base digest, rebuild and scan the deployment image, then test DSM and actual SJ9 against README acceptance steps with authorization.
+- PC live relay playback confirmed on SJ9. Next, validate the integrated relay on DSM, scan the image and test coexistence before Android work.
 
 ## Phase 2 — Android APK (not built)
 Only after successful SJ9 direct URL playback or a reviewed relay fallback.

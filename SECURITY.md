@@ -21,3 +21,9 @@ AirConnect 1.12.8: source uses unsafe unbounded string copies and externally inf
 
 ## Remaining risk
 The service accepts unauthenticated control requests from the allowed LAN. It is not designed for WAN or guest access. Host networking removes network namespace isolation. User-allowed URLs may cause the speaker itself to make network requests; external artwork disabled on the UI. Legacy protocol encryption uses shared static key material and is not end-to-end authentication. Physical speaker behavior not known. Python base tag must be pinned/scanned for regular production use. Local tests are not a penetration test.
+
+## Optional station relay
+
+Trusted LAN clients can request paths and queries on the station hosts explicitly allowed by the administrator. Use only dedicated public audio hosts. Every redirect is checked again. The relay pins connections to a validated public IPv4 address, checks TLS certificates and disallows HTTPS downgrades. There is no system proxy or cookie forwarding. Use HTTPS for upstream integrity. DNS, TLS and log handling should still be reviewed before production use.
+
+Audio requests require the configured speaker IP and a temporary random path on the existing HTTP listener. LAN HTTP is unencrypted and source IP is not authentication. Never publish this listener on the internet. Relay mode adds NAS outbound network access. The existing direct command still sends URLs to the speaker independently.

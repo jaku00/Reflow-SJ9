@@ -1,0 +1,141 @@
+"""Loopback-only SJ9 probe sequence and outbound policy tests."""
+import asyncio
+import json
+import unittest
+from unittest.mock import patch
+from urllib.parse import urlsplit
+
+from musicflow.server import relay
+from musicflow.server.__main__ import FixedSpeakerManager
+from musicflow.server.http import HttpServer
+from tests.fake_speaker import FakeSpeaker
+from tests.test_server import http
+
+HOSTS = {"radio.example"}
+URL = "https://radio.example/live.mp3"
+DATA = bytes(range(256)) * 128
+
+
+class RelayTests(unittest.IsolatedAsyncioTestCase):
+    async def test_reconnect_after_upstream_disconnect(self):
+        attempts = 0
+
+        async def intermittent(url, hosts):
+            nonlocal attempts
+            attempts += 1
+            yield DATA
+            if attempts == 2:
+                await asyncio.Event().wait()
+
+        with patch.object(relay, "source", intermittent):
+            stream = relay.Relay(URL, HOSTS)
+            try:
+                async with asyncio.timeout(4):
+                    while stream.received < len(DATA) * 2:
+                        await asyncio.sleep(.05)
+                self.assertEqual(stream.retries, 1)
+                self.assertIsNone(stream.error)
+            finally:
+                stream.close()
+                await asyncio.gather(stream.task, return_exceptions=True)
+
+    async def test_policy(self):
+        for url in ("http://other.example/", "https://radio.example:80/",
+                    "http://user@radio.example/", "http://radio.example/#x",
+                    "https://radio.example/\r\n", "file:///test"):
+            with self.assertRaises(relay.StreamError):
+                relay.destination(url, HOSTS)
+        loop = asyncio.get_running_loop()
+        for addr in ("127.0.0.1", "10.1.1.1", "169.254.169.254", "224.1.1.1", "192.168.1.1"):
+            with patch.object(loop, "getaddrinfo", return_value=[(0, 0, 0, "", (addr, 80))]):
+                with self.assertRaises(relay.StreamError):
+                    await relay.connect("radio.example", 80)
+
+    async def test_redirect_rechecked(self):
+        async def redirect(r, w):
+            await r.readuntil(b"\r\n\r\n")
+            w.write(b"HTTP/1.1 302 Found\r\nLocation: https://other.example/test\r\n\r\n")
+            w.close()
+
+        async with await asyncio.start_server(redirect, "127.0.0.1", 0) as station:
+            with patch.object(relay, "connect", self.connector(station)):
+                with self.assertRaises(relay.StreamError):
+                    await anext(relay.source(URL, HOSTS))
+
+    @staticmethod
+    def connector(server):
+        async def local(host, port):
+            if (host, port) != ("radio.example", 443):
+                raise AssertionError("Unexpected destination")
+            return await asyncio.open_connection("127.0.0.1", server.sockets[0].getsockname()[1])
+        return local
+
+    async def test_chunked_live_station_and_sj9_probes(self):
+        async with asyncio.timeout(12):
+            await self.exercise()
+
+    async def exercise(self):
+        more, closed = asyncio.Event(), asyncio.Event()
+
+        async def station(r, w):
+            await r.readuntil(b"\r\n\r\n")
+            w.write(b"HTTP/1.1 200 OK\r\nContent-Type: audio/mpeg\r\nTransfer-Encoding: chunked\r\n\r\n")
+            w.write(b"8000\r\n" + DATA + b"\r\n")
+            await more.wait()
+            w.write(b"4\r\nnext\r\n")
+            await r.read()
+            w.close()
+            closed.set()
+
+        speaker = await FakeSpeaker(tcp_port=19761, udp_port=19762).start()
+        self.addAsyncCleanup(speaker.stop)
+        mgr = FixedSpeakerManager("127.0.0.1", 19761)
+        self.addAsyncCleanup(mgr.stop)
+        server = await HttpServer(mgr, "127.0.0.1", 0).start()
+        self.addAsyncCleanup(server.stop)
+        server.relay_hosts = HOSTS
+        await mgr.start()
+        spk = next(iter(mgr.speakers.values()))
+        while not spk.state["online"]:
+            await asyncio.sleep(.02)
+        base = f"/api/speakers/{spk.id}/"
+        port = server.port
+        async with await asyncio.start_server(station, "127.0.0.1", 0) as upstream:
+            with patch.object(relay, "connect", self.connector(upstream)):
+                status, _, _ = await http(port, "POST", base+"play_relay", {"value": URL})
+                self.assertEqual(status, 200)
+                while not any(m["msg"] == "LOCAL_PLAY_URL" for m in speaker.received):
+                    await asyncio.sleep(.01)
+                msg = next(m for m in speaker.received if m["msg"] == "LOCAL_PLAY_URL")
+                uri = urlsplit(msg["data"]["item"]["uri"])
+                self.assertEqual(uri.netloc, f"127.0.0.1:{port}")
+                self.assertEqual(uri.path, server.relay.path)
+                self.assertEqual((await http(port, "HEAD", uri.path))[0], 200)
+                self.assertEqual((await http(port, "HEAD", uri.path, host="bad.example"))[0], 403)
+                with patch.object(mgr, "target", ("127.0.0.2", 19761)):
+                    self.assertEqual((await http(port, "HEAD", uri.path))[0], 404)
+
+                async def request(span):
+                    r, w = await asyncio.open_connection("127.0.0.1", port)
+                    self.addCleanup(w.close)
+                    w.write(f"GET {uri.path} HTTP/1.0\r\nHost: {uri.netloc}\r\nRange: bytes={span}\r\n\r\n".encode())
+                    return await r.readuntil(b"\r\n\r\n"), r
+
+                for last in (511, 31743):
+                    head, r = await request(f"0-{last}")
+                    self.assertIn(f"Content-Range: bytes 0-{last}/*".encode(), head)
+                    self.assertEqual(await r.read(), DATA[:last+1])
+                for invalid in ("0-999999999", "11-3", "0-1,2-3"):
+                    self.assertIn(b"416", (await request(invalid))[0])
+                head, r = await request("0-")
+                self.assertNotIn(b"Content-Length", head)
+                self.assertEqual(await r.readexactly(len(DATA)), DATA)
+                more.set()
+                self.assertEqual(await r.readexactly(4), b"next")
+                info = json.loads((await http(port, "GET", "/api/info"))[2])
+                self.assertEqual(info["relay"]["received"], len(DATA)+4)
+                self.assertNotIn(uri.path, str(info))
+                self.assertEqual((await http(port, "POST", base+"stop", {}))[0], 200)
+                self.assertEqual(await r.read(), b"")
+                await closed.wait()
+                self.assertEqual((await http(port, "HEAD", uri.path))[0], 404)

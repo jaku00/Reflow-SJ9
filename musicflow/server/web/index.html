@@ -167,7 +167,8 @@
     </div>
     <form id="url-form" class="panneau-contenu">
       <label class="champ"><input id="url" type="url" inputmode="url" placeholder="https://…/stream.mp3" autocomplete="off" enterkeyhint="go" aria-label="Audio URL"></label>
-      <p class="discret petit">Enter a direct audio stream URL. Your speaker must be able to reach it.</p>
+      <label id="relay-option" hidden><input type="checkbox" id="relay-mode"> Relay MP3 through gateway</label>
+      <p class="discret petit" id="relay-status">Direct mode requires the speaker to reach the station.</p>
       <button type="submit" class="bouton plein">Play on speaker</button>
       <label class="champ"><input id="station-name" maxlength="80" placeholder="Station name (optional)" aria-label="Station name"></label>
       <button type="button" class="bouton" id="save-station">Save favorite</button>

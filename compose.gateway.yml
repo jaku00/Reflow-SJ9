@@ -1,0 +1,24 @@
+services:
+  reflow:
+    image: ghcr.io/jaku00/reflow-sj9:gateway
+    container_name: reflow-sj9
+    network_mode: host
+    restart: unless-stopped
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 128m
+    environment:
+      MUSICFLOW_HOST: "192.0.2.10"
+      MUSICFLOW_PORT: "8085"
+      MUSICFLOW_SPEAKER: "192.0.2.29"
+      MUSICFLOW_CLIENT_NETWORK: "192.0.2.0/24"
+      MUSICFLOW_RELAY_HOSTS: "wxradio.org,icecast.live.yle.fi"
+    logging:
+      driver: json-file
+      options:
+        max-size: "5m"
+        max-file: "2"
+

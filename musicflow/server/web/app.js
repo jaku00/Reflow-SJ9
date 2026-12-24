@@ -386,7 +386,26 @@ $("rename").addEventListener("change", () => {
 });
 
 const panneauUrl = new Panneau($("sheet-url"));
-$("open-url").onclick = () => panneauUrl.ouvrir($("url"));
+let relayInitialized = false;
+function describeRelay(info) {
+  const r = info?.relay;
+  $("relay-status").textContent = !$("relay-mode").checked
+    ? "Direct mode requires the speaker to reach the station."
+    : r?.error || (r?.active
+      ? "Relay received " + Math.floor(r.received / 1024) + " KiB · sent " + Math.floor(r.sent / 1024) + " KiB · retries " + r.retries
+      : "Use an MP3 stream from a configured station host. This mode also applies to favorites.");
+}
+$("relay-mode").onchange = () => describeRelay();
+$("open-url").onclick = async () => {
+  try {
+    const info = await api("info");
+    $("relay-option").hidden = !info.relay_enabled;
+    if (!relayInitialized || !info.relay_enabled) $("relay-mode").checked = !!info.relay_enabled;
+    relayInitialized = true;
+    describeRelay(info);
+    panneauUrl.ouvrir($("url"));
+  } catch (e) { bulle(e.message); }
+};
 const stationKey = "reflow.local.radio.v1";
 let stations = [];
 try {
@@ -405,7 +424,7 @@ function persistStations() {
 }
 async function playStation(url) {
   if (!validStream(url)) { bulle("Enter a direct HTTP(S) stream URL"); return; }
-  if (await cmd("play_url", url)) {
+  if (await cmd($("relay-mode").checked ? "play_relay" : "play_url", url)) {
     panneauUrl.fermer();
     bulle("Playback command sent to speaker");
   }

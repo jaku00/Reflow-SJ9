@@ -1,0 +1,216 @@
+"""Single live MP3 relay. Only the configured speaker can read the current session."""
+import asyncio
+import ipaddress
+import re
+import secrets
+import socket
+import ssl
+import time
+from urllib.parse import urljoin, urlsplit
+
+WINDOW = 1024 * 1024
+MAX_RANGE = 256 * 1024
+
+
+class StreamError(Exception):
+    pass
+
+
+def destination(url, hosts):
+    if (len(url) > 4096 or not url.isascii() or "\\" in url or "#" in url
+            or any(ord(c) <= 32 or ord(c) == 127 for c in url)):
+        raise StreamError("Invalid relay URL")
+    try:
+        u = urlsplit(url)
+        port = {"http": 80, "https": 443}.get(u.scheme)
+        if (not port or u.port not in (None, port) or u.username is not None
+                or not u.hostname or u.hostname not in hosts
+                or not re.fullmatch(r"[a-z0-9.-]+", u.hostname)):
+            raise StreamError("Relay needs an allowed station host on HTTP 80 or HTTPS 443")
+    except ValueError:
+        raise StreamError("Invalid station address") from None
+    return u, port
+
+
+async def connect(host, port):
+    # Connect to the checked numeric address, without resolving the hostname again.
+    results = await asyncio.get_running_loop().getaddrinfo(
+        host, port, family=socket.AF_INET, type=socket.SOCK_STREAM)
+    addresses = [ipaddress.IPv4Address(item[4][0]) for item in results]
+    if not addresses or any(not ip.is_global or ip.is_multicast or ip.is_reserved for ip in addresses):
+        raise StreamError("Station must resolve to public IPv4 addresses")
+    tls = {"ssl": ssl.create_default_context(), "server_hostname": host} if port == 443 else {}
+    return await asyncio.open_connection(str(addresses[0]), port, limit=16384, **tls)
+
+
+async def chunks(reader, chunked):
+    while True:
+        if not chunked:
+            data = await reader.read(16384)
+            if not data:
+                return
+            yield data
+            continue
+        line = await reader.readuntil(b"\r\n")
+        size = line[:-2].split(b";", 1)[0]
+        if not re.fullmatch(rb"[0-9a-fA-F]{1,8}", size):
+            raise StreamError("Invalid HTTP audio framing")
+        left = int(size, 16)
+        if not left:
+            return
+        while left:
+            data = await reader.read(min(left, 16384))
+            if not data:
+                raise StreamError("Station closed during a chunk")
+            left -= len(data)
+            yield data
+        if await reader.readexactly(2) != b"\r\n":
+            raise StreamError("Invalid HTTP audio framing")
+
+
+async def source(url, hosts):
+    for _ in range(4):
+        u, port = destination(url, hosts)
+        reader, writer = await connect(u.hostname, port)
+        try:
+            path = (u.path or "/") + ("?" + u.query if u.query else "")
+            writer.write((f"GET {path} HTTP/1.1\r\nHost: {u.hostname}\r\n"
+                          "User-Agent: Reflow-SJ9/1.2\r\nAccept: audio/mpeg, */*\r\n"
+                          "Icy-MetaData: 0\r\nConnection: close\r\n\r\n").encode("ascii"))
+            await writer.drain()
+            head = await reader.readuntil(b"\r\n\r\n")
+            lines = head[:-4].decode("latin1").split("\r\n")
+            code = int(lines[0].split()[1])
+            headers = {}
+            for line in lines[1:]:
+                key, _, val = line.partition(":")
+                headers[key.lower()] = val.strip()
+            if code in (301, 302, 303, 307, 308) and headers.get("location"):
+                url = urljoin(url, headers["location"])
+                if port == 443 and urlsplit(url).scheme != "https":
+                    raise StreamError("Refused insecure redirect")
+                continue
+            if code != 200:
+                raise StreamError(f"Station returned HTTP {code}")
+            if headers.get("content-type", "").split(";")[0].strip().lower() not in (
+                    "audio/mpeg", "audio/mp3", "audio/x-mp3"):
+                raise StreamError("Station must provide MP3 audio")
+            encoding = headers.get("transfer-encoding", "").lower()
+            if encoding not in ("", "chunked") or "icy-metaint" in headers or "content-encoding" in headers:
+                raise StreamError("Unsupported stream encoding")
+            async for data in chunks(reader, bool(encoding)):
+                yield data
+            return
+        finally:
+            writer.close()
+    raise StreamError("Too many redirects")
+
+
+class Relay:
+    def __init__(self, url, hosts):
+        self.path = "/relay/" + secrets.token_hex(24) + ".mp3"
+        self.buffer = bytearray()
+        self.received = self.sent = self.clients = self.retries = 0
+        self.last = time.monotonic()
+        self.changed = asyncio.Event()
+        self.ready = asyncio.Event()
+        self.error = None
+        self.closed = False
+        self.task = asyncio.create_task(self.run(url, hosts))
+
+    def close(self):
+        self.closed = True
+        self.changed.set()
+        self.ready.set()
+        self.task.cancel()
+
+    def info(self):
+        return dict(active=not self.closed, received=self.received, sent=self.sent,
+                    clients=self.clients, retries=self.retries, error=self.error)
+
+    async def run(self, url, hosts):
+        failures = 0
+        try:
+            while True:
+                stream = source(url, hosts)
+                started = time.monotonic()
+                try:
+                    while True:
+                        data = await asyncio.wait_for(anext(stream), 15)
+                        if not self.clients and time.monotonic() - self.last > 45:
+                            return
+                        self.received += len(data)
+                        self.buffer.extend(data)
+                        if len(self.buffer) > WINDOW:
+                            del self.buffer[:-WINDOW]
+                        self.changed.set()
+                        self.error = None
+                        if self.received >= 2048:
+                            self.ready.set()
+                except StreamError as exc:
+                    self.error = str(exc)
+                    return
+                except (StopAsyncIteration, OSError, asyncio.IncompleteReadError, TimeoutError):
+                    self.error = "Station disconnected or timed out"
+                finally:
+                    await stream.aclose()
+                if time.monotonic() - started > 60:
+                    failures = 0
+                if not self.ready.is_set() or failures >= 3:
+                    return
+                failures += 1
+                self.retries += 1
+                await asyncio.sleep(failures)
+        except Exception:
+            self.error = "Invalid station response"
+        finally:
+            self.closed = True
+            self.ready.set()
+            self.changed.set()
+
+    async def serve(self, writer, method, header):
+        # SJ9 probes bounded byte ranges before opening the continuous GET.
+        match = re.fullmatch(r"bytes=(\d{1,15})-(\d{0,15})", header) if header else None
+        pos = int(match[1]) if match else 0
+        end = int(match[2]) + 1 if match and match[2] else None
+        if ((header and not match) or pos > self.received or (65536 <= pos < self.received - WINDOW)
+                or (end and not 0 < end - pos <= MAX_RANGE)):
+            writer.write(b"HTTP/1.0 416 Range Not Satisfiable\r\nConnection: close\r\n\r\n")
+            await writer.drain()
+            return
+        if end:
+            status = (f"206 Partial Content\r\nContent-Range: bytes {pos}-{end-1}/*\r\n"
+                      f"Content-Length: {end-pos}")
+        else:
+            status = "200 OK"
+        # A player reopening the URL after a long pause probes byte zero
+        # again. Anchor its probes and continuous GET near the live edge.
+        if self.received > WINDOW and pos < 65536:
+            pos += self.received - 65536
+            if end:
+                end += self.received - 65536
+        writer.write((f"HTTP/1.0 {status}\r\nContent-Type: audio/mpeg\r\nAccept-Ranges: bytes\r\n"
+                      "Cache-Control: no-store\r\nConnection: close\r\n\r\n").encode())
+        self.clients += 1
+        try:
+            await asyncio.wait_for(writer.drain(), 5)
+            while method == "GET" and not self.closed and (not end or pos < end):
+                offset = pos - (self.received - len(self.buffer))
+                if offset < 0:
+                    return
+                if pos == self.received:
+                    self.changed.clear()
+                    await self.changed.wait()
+                    continue
+                count = min(16384, end-pos) if end else 16384
+                block = self.buffer[offset:offset+count]
+                writer.write(block)
+                await asyncio.wait_for(writer.drain(), 5)
+                pos += len(block)
+                self.sent += len(block)
+        except (OSError, TimeoutError):
+            pass
+        finally:
+            self.clients -= 1
+            self.last = time.monotonic()
+
