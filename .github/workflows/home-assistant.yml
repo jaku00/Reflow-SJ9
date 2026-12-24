@@ -27,6 +27,10 @@ jobs:
           node tests/favorites_ui.js
       - name: Test Home Assistant Core with a loopback gateway
         run: |
-          docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges:true \
+          # HA's built-in Zeroconf resolver requires a non-loopback interface.
+          docker pull ghcr.io/home-assistant/home-assistant:stable
+          docker network create --internal ha-test
+          trap 'docker network rm ha-test' EXIT
+          docker run --rm --network ha-test --cap-drop ALL --security-opt no-new-privileges:true \
             -v "$PWD:/work:ro" -w /work --entrypoint python \
             ghcr.io/home-assistant/home-assistant:stable -u -m ha_tests.core_smoke
