@@ -11,3 +11,17 @@ This is a user-authorized custom fork of MIT-licensed Reflow 1.1.0 for an LG SJ9
 - Run `python -S -m unittest discover -v` and JS syntax checks for every relevant change. Add regression tests for newly fixed bugs. Explicitly distinguish simulated tests from device tests. Docker build and image scanning still outstanding.
 - Do not commit access tokens, private stream URLs or other secrets. Use placeholders in tests.
 
+## Agent skills
+
+### Issue tracker
+
+Track issues and specifications in GitHub Issues for `jaku00/Reflow-SJ9`. See [issue tracker](docs/agents/issue-tracker.md).
+
+### Triage labels
+
+Use the five default Matt Pocock triage labels. See [triage labels](docs/agents/triage-labels.md).
+
+### Domain docs
+
+Use one shared glossary and one set of architecture decision records for Reflow SJ9. See [domain docs](docs/agents/domain.md).
+
