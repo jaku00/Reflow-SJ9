@@ -1,6 +1,6 @@
 services:
   reflow:
-    image: ghcr.io/jaku00/reflow-sj9:1.5.2
+    image: ghcr.io/jaku00/reflow-sj9:1.6.0
     container_name: reflow-sj9
     network_mode: host
     restart: unless-stopped

@@ -167,6 +167,17 @@
       <button class="bouton" data-close>Close</button>
     </div>
     <form id="url-form" class="panneau-contenu">
+      <details id="discover">
+        <summary>Find a station</summary>
+        <p class="discret petit">Search sends the name and optional country to Radio Browser. Review the stream before saving.</p>
+        <div class="ligne">
+          <label class="champ"><input id="search-name" type="search" maxlength="80" placeholder="Station name" aria-label="Station name to find"></label>
+          <label class="champ"><input id="search-country" maxlength="2" placeholder="FI, EE..." aria-label="Country code (optional)"></label>
+          <button type="button" class="bouton" id="search-radio">Search</button>
+        </div>
+        <p class="petit" id="search-status" role="status"></p>
+        <div id="search-results" class="radio-favorites"></div>
+      </details>
       <label class="champ"><input id="url" type="url" inputmode="url" placeholder="https://…/stream.mp3" autocomplete="off" enterkeyhint="go" aria-label="Audio URL"></label>
       <label id="relay-option" hidden><input type="checkbox" id="relay-mode"> Relay audio through gateway</label>
       <p class="discret petit" id="relay-status">Direct mode requires the speaker to reach the station.</p>

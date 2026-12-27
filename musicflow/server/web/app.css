@@ -195,6 +195,12 @@ table.infos tr:hover td { background: none; }
 /* enceinte hors ligne : réglages atténués, l'en-tête garde sa pastille rouge */
 .hors-ligne .carte, .hors-ligne .tuiles { opacity: .5; pointer-events: none; transition: opacity .3s var(--ease); }
 
+#discover { margin-bottom: 1rem; }
+#discover summary { cursor: pointer; font-weight: 600; padding: .6rem 0; }
+#discover .champ { min-width: 0; flex: 1; }
+#discover .champ:nth-child(2) { flex: 0 0 5.5rem; }
+#search-country { text-transform: uppercase; }
+#search-results button { width: 100%; text-align: left; overflow-wrap: anywhere; white-space: normal; margin-bottom: .4rem; }
 .radio-favorites { max-height: 32vh; overflow-y: auto; }
 .radio-favorites .ligne { gap: .5rem; flex-wrap: wrap; padding: 5px 0; }
 .radio-favorites .ligne button { white-space: normal; }

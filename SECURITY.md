@@ -39,3 +39,6 @@ Audio requests require the configured speaker IP and a temporary random path on 
 ## Music Assistant relay
 
 MUSICFLOW_MA_ORIGIN opts into one private HTTP IPv4 address and explicit port. Trusted gateway clients can trigger requests to supported Music Assistant stream paths on this address. No redirects, DNS, authentication headers or cookies are used on this path. Use only a dedicated trusted Music Assistant endpoint. The speaker-only session restrictions also apply to these streams. The station relay retains its public-only upstream policy. Other direct URLs still go to the speaker.
+
+## Radio directory
+Explicit searches contact only de1.api.radio-browser.info or at1.api.radio-browser.info on HTTPS 443. The directory receives the public egress IP and search terms. No redirects, cookies, station probes or automatic changes to favorites or allowed hosts. The gateway limits concurrency to one search, with a two-second minimum interval, five seconds per mirror and a 256 KiB response limit. Treat results as untrusted. Direct playback delegates DNS and network access to the speaker. Prefer the restricted relay and review each host.

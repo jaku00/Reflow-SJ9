@@ -10,7 +10,7 @@ from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
 from .. import __version__, protocol as p
-from . import favorites
+from . import directory, favorites
 from .ma_streams import allowed_stream, valid_origin
 from .relay import Relay, StreamError, destination
 
@@ -77,6 +77,8 @@ class HttpServer:
         self.ma_origin = os.getenv("MUSICFLOW_MA_ORIGIN", "").strip().removesuffix("/")
         if self.ma_origin and not valid_origin(self.ma_origin):
             raise ValueError("MUSICFLOW_MA_ORIGIN must be http://private-IPv4:port")
+        self._search_lock = asyncio.Lock()
+        self._next_search = 0
         self._watch = None
         self.relay_hosts = {h.strip().lower() for h in os.getenv("MUSICFLOW_RELAY_HOSTS", "").split(",") if h.strip()}
         self.relay = None
@@ -285,6 +287,23 @@ class HttpServer:
 
     async def _route(self, method, path, body, writer):
         m = self.manager
+        if path == "/api/radio/search":
+            if method != "POST":
+                return await self._send(writer, 405, {"error": "Use POST"})
+            try:
+                query = directory.parameters(body)
+            except (ValueError, RecursionError):
+                return await self._send(writer, 400, {"error": "Enter 2-80 characters and an optional two-letter country code"})
+            now = asyncio.get_running_loop().time()
+            if self._search_lock.locked() or now < self._next_search:
+                return await self._send(writer, 429, {"error": "Wait a moment before searching again"})
+            async with self._search_lock:
+                self._next_search = now + 2
+                try:
+                    results = await directory.search(query, self.relay_hosts)
+                except StreamError as exc:
+                    return await self._send(writer, 502, {"error": str(exc)})
+            return await self._send(writer, 200, results)
         if path == "/api/favorites" or path.startswith("/api/favorites/"):
             return await self._favorites(method, path, body, writer)
         if path == "/api/events" and method == "GET":

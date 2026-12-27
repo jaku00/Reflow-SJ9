@@ -6,7 +6,15 @@ Independent MIT-licensed fork of Reflow for one LG SJ9 soundbar.
 
 **Start with the [pull-only Synology check](compose.pull.yml).** Paste the entire file into Container Manager following [these instructions](SYNOLOGY-CHECK.md). The root docker-compose.yml file is for live deployment only. All 192.0.2.x addresses below are documentation examples. Replace them in a private deployment copy before live use.
 
-**Docker gateway 1.5.2** and [Home Assistant releases](https://github.com/jaku00/Reflow-SJ9/releases) use independent versions.
+**Docker gateway 1.6.0** and [Home Assistant releases](https://github.com/jaku00/Reflow-SJ9/releases) use independent versions.
+
+### Find a radio station (gateway 1.6.0)
+
+Open **Internet radio / favorites > Find a station**. Enter at least two characters and optionally a country code such as FI or EE. Choose Search, review the name and URL, then choose Add favorite. Saving is explicit and uses the existing shared volume. Matching URLs are marked Saved. Manual entry remains available.
+
+Only Search contacts [Radio Browser](https://docs.radio-browser.info/). The gateway sends the search terms and country code over HTTPS. No Music Assistant, TuneIn login or phone is needed for directory lookup. Directory listings may be outdated. Results include MP3, AAC and AAC+ on standard HTTP(S) ports, excluding HLS. Verify unfamiliar hosts before adding them to MUSICFLOW_RELAY_HOSTS. Redirect hosts must also be allowed.
+
+Local clients can POST JSON like `{"name":"Radio","country":"FI"}` to `/api/radio/search`. Use an empty country string to search worldwide. The response is a list of up to 20 results. The allowed flag checks the initial hostname only and does not guarantee playback.
 
 Gateway 1.5.2 reconnects after two consecutive playback poll timeouts. If the SJ9 stays buffering on the same network session without requesting audio, the gateway retries once after 15 seconds and closes the stalled relay after another 15 seconds. Check start_retries in /api/info. Recovery does not change volume.
 

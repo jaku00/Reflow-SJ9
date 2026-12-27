@@ -16,6 +16,8 @@ const old = {name: "Previous", url: "https://radio.example/test"};
 let stored = [], allow = false;
 async function api(path, body) {
   if (path === "info") return {version: "test", relay_enabled: true};
+  if (path === "radio/search") return [{name: "<Radio>", country: "FI", codec: "AAC",
+    url: "https://radio.example/live", host: "radio.example", allowed: true}];
   if (path === "favorites/add") stored = [{...body, id: 1, revision: 1}];
   if (path === "favorites/edit") stored = [{...body, revision: 2}];
   if (path === "favorites/delete") {
@@ -47,6 +49,17 @@ async function test() {
   list.children[0].children[2].onclick();
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(list.children.length, 0);
-  console.log("PASS favorites controls and gateway version");
+  $("search-name").value = "Radio";
+  $("search-country").value = "FI";
+  await $("search-radio").onclick();
+  const results = $("search-results");
+  assert.match(results.children[0].textContent, /<Radio>/);
+  results.children[0].onclick();
+  assert.equal(stored.length, 0);
+  assert.equal($("url").value, "https://radio.example/live");
+  await $("save-station").onclick();
+  assert.equal(stored[0].name, "<Radio>");
+  assert.equal(results.children[0].disabled, true);
+  console.log("PASS discovery, favorites controls and gateway version");
 }
 test().catch(error => { console.error(error); process.exitCode = 1; });

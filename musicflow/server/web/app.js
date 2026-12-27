@@ -443,7 +443,54 @@ function stationButton(label, action) {
   b.onclick = () => { if (!stationBusy) action(); };
   return b;
 }
+let savedUrls = new Set();
+let matches = [];
+function showMatches() {
+  const list = $("search-results");
+  list.replaceChildren();
+  for (const row of matches) {
+    const saved = savedUrls.has(row.url);
+    const label = [row.name, row.country, row.codec, row.host,
+      saved ? "Saved" : row.allowed ? "Review" : "Review (host outside relay list)"].filter(Boolean).join(" / ");
+    const button = stationButton(label, () => {
+      if (saved) return;
+      if ((editing || $("url").value || $("station-name").value) && !confirm("Replace the current form? Saved favorites will stay unchanged.")) return;
+      $("discover").open = false;
+      stationForm(row);
+      $("station-status").textContent = row.allowed ? "Review the URL, then choose Add favorite." :
+        "Relay requires adding " + row.host + " to MUSICFLOW_RELAY_HOSTS after you verify it.";
+    });
+    button.disabled = saved;
+    list.append(button);
+  }
+}
+$("search-radio").onclick = async () => {
+  const button = $("search-radio"), status = $("search-status");
+  if (button.disabled) return;
+  const name = $("search-name").value.trim(), country = $("search-country").value.trim();
+  matches = [];
+  showMatches();
+  if (name.length < 2 || !/^([a-z]{2})?$/i.test(country)) {
+    status.textContent = "Enter a station name and optionally a two-letter country code.";
+    return;
+  }
+  button.disabled = true;
+  status.textContent = "Searching Radio Browser...";
+  try {
+    matches = await api("radio/search", {name, country});
+    showMatches();
+    status.textContent = matches.length ? "Select a stream to review its URL." : "No supported streams found. Try a shorter name or clear the country.";
+  } catch (e) { status.textContent = e.message; }
+  finally { button.disabled = false; }
+};
+for (const id of ["search-name", "search-country"]) {
+  $(id).onkeydown = event => {
+    if (event.key === "Enter") { event.preventDefault(); $("search-radio").onclick(); }
+  };
+}
 function renderStations(stations) {
+  savedUrls = new Set(stations.map(station => station.url));
+  showMatches();
   const list = $("radio-favorites"); list.replaceChildren();
   if (!stations.length) list.textContent = "No shared favorites yet.";
   for (const station of stations) {
