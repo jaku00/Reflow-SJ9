@@ -79,7 +79,11 @@ class HttpServer:
         self._search_lock = asyncio.Lock()
         self._next_search = 0
         self._watch = None
-        self.relay_hosts = {h.strip().lower() for h in os.getenv("MUSICFLOW_RELAY_HOSTS", "").split(",") if h.strip()}
+        # Absent means automatic. Preserve explicit restrictions on older deployments.
+        configured = os.getenv("MUSICFLOW_RELAY_HOSTS")
+        self.relay_hosts = None if configured is None else {
+            h.strip().lower() for h in configured.split(",") if h.strip()
+        }
         self.relay = None
 
     async def start(self):
@@ -280,13 +284,13 @@ class HttpServer:
 
     async def _route(self, method, path, body, writer):
         m = self.manager
-        if path == "/api/radio/search":
+        if path in ("/api/radio/search", "/api/radio/github"):
             if method != "POST":
                 return await self._send(writer, 405, {"error": "Use POST"})
             try:
-                query = directory.parameters(body)
+                query = directory.parameters(body, github=path.endswith("/github"))
             except (ValueError, RecursionError):
-                return await self._send(writer, 400, {"error": "Enter 2-80 characters and an optional two-letter country code"})
+                return await self._send(writer, 400, {"error": "Check station name and country code. GitHub requires a two-letter country."})
             now = asyncio.get_running_loop().time()
             if self._search_lock.locked() or now < self._next_search:
                 return await self._send(writer, 429, {"error": "Wait a moment before searching again"})
@@ -306,7 +310,7 @@ class HttpServer:
         if path == "/api/info" and method == "GET":
             return await self._send(writer, 200, {"name": "Reflow Local", "version": __version__,
                 "music_assistant_relay": bool(self.ma_origin),
-                "airplay": False, "relay_enabled": bool(self.relay_hosts),
+                "airplay": False, "relay_enabled": self.relay_hosts is None or bool(self.relay_hosts),
                 "relay": self.relay.info() if self.relay else {"active": False}})
         if path == "/api/speakers" and method == "GET":
             return await self._send(writer, 200, [s.state for s in m.speakers.values()])

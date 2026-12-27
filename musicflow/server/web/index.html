@@ -117,7 +117,8 @@
         <form id="url-form">
       <div id="discover">
         <h3>Find a station</h3>
-        <p class="discret petit">Search sends the name and optional country to Radio Browser. Review the stream before saving.</p>
+        <label><input id="github-radio" type="checkbox"> Use GitHub country list</label>
+        <p class="discret petit" id="search-help">Radio Browser receives the station name and optional country.</p>
         <div class="radio-query">
           <label class="champ"><input id="search-name" type="search" maxlength="80" placeholder="Station name" aria-label="Station name to find"></label>
           <label class="champ"><input id="search-country" maxlength="2" placeholder="FI, EE..." aria-label="Country code (optional)"></label>

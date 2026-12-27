@@ -364,7 +364,7 @@ function describeRelay(info) {
     ? "Direct mode requires the speaker to reach the station."
     : r?.error || (r?.active
       ? (r.mime || "Relay") + " · received " + Math.floor(r.received / 1024) + " KiB · sent " + Math.floor(r.sent / 1024) + " KiB · retries " + r.retries
-      : "Use MP3, AAC or AAC+ from a configured station host. This mode also applies to favorites.");
+      : "Public MP3, AAC and AAC+ streams are checked at playback, including redirects.");
 }
 $("relay-mode").onchange = () => describeRelay();
 async function openRadio() {
@@ -419,36 +419,52 @@ function showMatches() {
   for (const row of matches) {
     const saved = savedUrls.has(row.url);
     const label = [row.name, row.country, row.codec, row.host,
-      saved ? "Saved" : row.allowed ? "Review" : "Review (host outside relay list)"].filter(Boolean).join(" / ");
+      saved ? "Saved" : row.allowed ? "Review" : "Review (restricted by relay policy)"].filter(Boolean).join(" / ");
     const button = stationButton(label, () => {
       if (saved) return;
       if ((editing || $("url").value || $("station-name").value) && !confirm("Replace the current form? Saved favorites will stay unchanged.")) return;
       stationForm(row);
       $("station-status").textContent = row.allowed ? "Review the URL, then choose Add favorite." :
-        "Relay requires adding " + row.host + " to MUSICFLOW_RELAY_HOSTS after you verify it.";
+        "This stream is restricted by the gateway configuration.";
     });
     button.disabled = saved;
     list.append(button);
   }
 }
+$("github-radio").onchange = () => {
+  const github = $("github-radio").checked;
+  $("search-name").placeholder = github ? "Filter by name (optional)" : "Station name";
+  $("search-country").setAttribute("aria-label", github ? "Country code (required)" : "Country code (optional)");
+  $("search-help").textContent = github
+    ? "GitHub receives only the country code. Filter locally or leave the name blank for up to 20 stations."
+    : "Radio Browser receives the station name and optional country.";
+  matches = [];
+  showMatches();
+  $("search-status").textContent = "";
+};
 $("search-radio").onclick = async () => {
   const button = $("search-radio"), status = $("search-status");
   if (button.disabled) return;
   const name = $("search-name").value.trim(), country = $("search-country").value.trim();
   matches = [];
   showMatches();
-  if (name.length < 2 || !/^([a-z]{2})?$/i.test(country)) {
+  const github = $("github-radio").checked;
+  if (github && !/^[a-z]{2}$/i.test(country)) {
+    status.textContent = "Enter a country code such as EE or FI.";
+    return;
+  }
+  if (!github && (name.length < 2 || !/^([a-z]{2})?$/i.test(country))) {
     status.textContent = "Enter a station name and optionally a two-letter country code.";
     return;
   }
-  button.disabled = true;
-  status.textContent = "Searching Radio Browser...";
+  button.disabled = $("github-radio").disabled = true;
+  status.textContent = github ? "Searching GitHub country list..." : "Searching Radio Browser...";
   try {
-    matches = await api("radio/search", {name, country});
+    matches = await api(github ? "radio/github" : "radio/search", {name, country});
     showMatches();
-    status.textContent = matches.length ? "Select a stream to review its URL." : "No supported streams found. Try a shorter name or clear the country.";
+    status.textContent = matches.length ? "Select a stream to review its URL." : "No matching streams. Try a shorter name or another directory.";
   } catch (e) { status.textContent = e.message; }
-  finally { button.disabled = false; }
+  finally { button.disabled = $("github-radio").disabled = false; }
 };
 for (const id of ["search-name", "search-country"]) {
   $(id).onkeydown = event => {

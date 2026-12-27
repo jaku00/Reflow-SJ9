@@ -16,6 +16,8 @@ const old = {name: "Previous", url: "https://radio.example/test"};
 let stored = [], allow = false;
 async function api(path, body) {
   if (path === "info") return {version: "test", relay_enabled: true};
+  if (path === "radio/github") return [{name: "Country FM", country: "FI", codec: "Unverified",
+    url: "https://example.org:8888/live", host: "example.org", allowed: true}];
   if (path === "radio/search") return [{name: "<Radio>", country: "FI", codec: "AAC",
     url: "https://radio.example/live", host: "radio.example", allowed: true}];
   if (path === "favorites/add") stored = [{...body, id: 1, revision: 1}];
@@ -80,6 +82,11 @@ async function test() {
   await $("save-station").onclick();
   assert.equal(stored[0].name, "<Radio>");
   assert.equal(results.children[0].disabled, true);
+  $("github-radio").checked = true;
+  $("github-radio").onchange();
+  $("search-name").value = "";
+  await $("search-radio").onclick();
+  assert.match(results.children[0].textContent, /Country FM/);
   console.log("PASS discovery, favorites controls and gateway version");
 }
 test().catch(error => { console.error(error); process.exitCode = 1; });

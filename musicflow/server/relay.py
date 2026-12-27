@@ -31,30 +31,53 @@ class StreamError(Exception):
     pass
 
 
-def destination(url, hosts):
-    if (len(url) > 4096 or not url.isascii() or "\\" in url or "#" in url
-            or any(ord(c) <= 32 or ord(c) == 127 for c in url)):
+# Common Icecast/Shoutcast listener ports. Never turn this into an arbitrary TCP proxy.
+RADIO_PORTS = frozenset({*range(8000, 8011), 8020, 8030, 8040, 8050, 8060, 8070,
+                         8080, 8090, 8100, 8200, 8300, 8400, 8443, 8500, 8800, 8888, 9000})
+DOMAIN = re.compile(r"(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}")
+
+
+def public(ip):
+    return (ip.is_global and not ip.is_multicast and not ip.is_reserved
+            and not ip.is_loopback and not ip.is_link_local
+            and ip.packed[:3] not in (b"\xc0\x00\x00", b"\xc0\x58\x63"))
+
+
+def destination(url, hosts=None):
+    if (not isinstance(url, str) or len(url) > 4096 or not url.isascii() or "\\" in url
+            or "#" in url or any(ord(c) <= 32 or ord(c) == 127 for c in url)):
         raise StreamError("Invalid relay URL")
     try:
         u = urlsplit(url)
-        port = {"http": 80, "https": 443}.get(u.scheme)
-        if (not port or u.port not in (None, port) or u.username is not None
-                or not u.hostname or u.hostname not in hosts
-                or not re.fullmatch(r"[a-z0-9.-]+", u.hostname)):
-            raise StreamError("Relay needs an allowed station host on HTTP 80 or HTTPS 443")
+        default = {"http": 80, "https": 443}.get(u.scheme)
+        port = default if u.port is None else u.port
+        host = u.hostname
+        if not default or not host or u.username is not None or u.netloc.endswith(":"):
+            raise StreamError("Use HTTP or HTTPS without credentials")
+        if not DOMAIN.fullmatch(host):
+            if not public(ipaddress.IPv4Address(host)):
+                raise StreamError("Private and special-use radio addresses are blocked")
+        elif host.endswith((".local", ".lan", ".internal", ".localhost", ".home.arpa")):
+            raise StreamError("Use a public radio hostname")
+        if hosts is not None and host not in hosts:
+            raise StreamError("Station blocked by the configured host list")
+        if port != default and (hosts is not None or port not in RADIO_PORTS):
+            raise StreamError("Unsupported radio port")
     except ValueError:
         raise StreamError("Invalid station address") from None
     return u, port
 
 
-async def connect(host, port):
+async def connect(host, port, *, secure=None):
     # Connect to the checked numeric address, without resolving the hostname again.
     results = await asyncio.get_running_loop().getaddrinfo(
         host, port, family=socket.AF_INET, type=socket.SOCK_STREAM)
     addresses = [ipaddress.IPv4Address(item[4][0]) for item in results]
-    if not addresses or any(not ip.is_global or ip.is_multicast or ip.is_reserved for ip in addresses):
+    if not addresses or any(not public(ip) for ip in addresses):
         raise StreamError("Station must resolve to public IPv4 addresses")
-    tls = {"ssl": ssl.create_default_context(), "server_hostname": host} if port == 443 else {}
+    if secure is None:
+        secure = port == 443
+    tls = {"ssl": ssl.create_default_context(), "server_hostname": host} if secure else {}
     return await asyncio.open_connection(str(addresses[0]), port, limit=16384, **tls)
 
 
@@ -93,10 +116,10 @@ async def source(url, hosts, ma=None):
             reader, writer = await asyncio.open_connection(u.hostname, port, limit=16384)
         else:
             u, port = destination(url, hosts)
-            reader, writer = await connect(u.hostname, port)
+            reader, writer = await connect(u.hostname, port, secure=u.scheme == "https")
         try:
             path = (u.path or "/") + ("?" + u.query if u.query else "")
-            writer.write((f"GET {path} HTTP/1.1\r\nHost: {u.netloc if ma else u.hostname}\r\n"
+            writer.write((f"GET {path} HTTP/1.1\r\nHost: {u.netloc}\r\n"
                           "User-Agent: Reflow-SJ9/1.3\r\nAccept: audio/mpeg, audio/aac, audio/aacp, */*\r\n"
                           "Icy-MetaData: 0\r\nConnection: close\r\n\r\n").encode("ascii"))
             await writer.drain()
@@ -111,7 +134,7 @@ async def source(url, hosts, ma=None):
                 if ma:
                     raise StreamError("Music Assistant redirects are disabled")
                 url = urljoin(url, headers["location"])
-                if port == 443 and urlsplit(url).scheme != "https":
+                if u.scheme == "https" and urlsplit(url).scheme != "https":
                     raise StreamError("Refused insecure redirect")
                 continue
             if code != 200:

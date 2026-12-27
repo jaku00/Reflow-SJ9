@@ -22,6 +22,27 @@ class DirectoryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([x["allowed"] for x in d.stations(rows, hosts)], [True, False])
         self.assertEqual(hosts, {"radio.example"})
 
+    async def test_github_country(self):
+        query = d.parameters(b'{"name":"Test","country":"ee"}', github=True)
+        for country in ("", "e/", "../", "12"):
+            with self.assertRaises(ValueError):
+                d.parameters(json.dumps({"country": country, "name": ""}).encode(), github=True)
+        reader = asyncio.StreamReader()
+        reader.feed_data(b"HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n"
+                         b'#EXTM3U\n#EXTINF:-1 radio="true",Test FM\nhttps://radio.example:8888/live\n'
+                         b'#EXTINF:-1 radio="true",Other\nhttps://example.org/foo\n'
+                         b'#EXTINF:-1 radio="true",Test LAN\nhttp://10.0.0.1:8000/live\n')
+        reader.feed_eof()
+        writer = Mock(drain=AsyncMock())
+        with patch.object(d, "connect", return_value=(reader, writer)) as dial:
+            results = await d.search(query, None)
+            dial.assert_awaited_once_with("raw.githubusercontent.com", 443)
+            request = writer.write.call_args.args[0]
+            self.assertIn(b"/countries/ee.m3u HTTP", request)
+            self.assertNotIn(b"test", request.lower())
+            self.assertEqual([x["name"] for x in results], ["Test FM"])
+            self.assertTrue(results[0]["allowed"])
+
     async def test_api(self):
         server = HttpServer(None)
         server._send = AsyncMock()

@@ -2,7 +2,7 @@
 import asyncio
 import json
 import unittest
-from unittest.mock import patch
+from unittest.mock import AsyncMock, Mock, patch
 from urllib.parse import urlsplit
 
 from musicflow.server import relay
@@ -39,6 +39,47 @@ class RelayTests(unittest.IsolatedAsyncioTestCase):
                 stream.close()
                 await asyncio.gather(stream.task, return_exceptions=True)
 
+    async def test_automatic_policy(self):
+        for url, port in (("http://new.example/live", 80), ("https://new.example/live", 443),
+                          ("http://new.example:8000/radio", 8000), ("https://new.example:8888/live", 8888)):
+            self.assertEqual(relay.destination(url)[1], port)
+        for url in ("http://foo.local/", "http://host.internal/", "http://localhost/",
+                    "http://127.1/", "http://[::1]/", "https://radio.example:80/",
+                    "http://radio.example:22/", "http://radio.example:0/", "http://radio.example:8085/",
+                    "http://192.168.1.1/", "http://radio.example:8097/", "http://user@radio.example/"):
+            with self.assertRaises(relay.StreamError):
+                relay.destination(url)
+        with patch.dict("os.environ", {}, clear=True):
+            self.assertIsNone(HttpServer(None).relay_hosts)
+        with patch.dict("os.environ", MUSICFLOW_RELAY_HOSTS=""):
+            self.assertEqual(HttpServer(None).relay_hosts, set())
+
+    async def test_dns_checked_again_on_redirect(self):
+        loop = asyncio.get_running_loop()
+        public = (0, 0, 0, "", ("8.8.8.8", 8000))
+        private = (0, 0, 0, "", ("10.0.0.5", 8000))
+        reader = asyncio.StreamReader()
+        reader.feed_data(b"HTTP/1.1 302 Found\r\nLocation: /other\r\n\r\n")
+        writer = Mock(drain=AsyncMock())
+        with patch.object(loop, "getaddrinfo", side_effect=[[public], [public, private]]), \
+                patch.object(asyncio, "open_connection", return_value=(reader, writer)) as dial:
+            with self.assertRaisesRegex(relay.StreamError, "public IPv4"):
+                await anext(relay.source("http://radio.example:8000/live", None))
+            dial.assert_awaited_once_with("8.8.8.8", 8000, limit=16384)
+            self.assertIn(b"Host: radio.example:8000\r\n", writer.write.call_args.args[0])
+
+    async def test_alternate_port_tls_and_downgrade(self):
+        loop = asyncio.get_running_loop()
+        reader = asyncio.StreamReader()
+        reader.feed_data(b"HTTP/1.1 302 Found\r\nLocation: http://radio.example/live\r\n\r\n")
+        writer = Mock(drain=AsyncMock())
+        with patch.object(loop, "getaddrinfo", return_value=[(0, 0, 0, "", ("8.8.8.8", 8888))]), \
+                patch.object(asyncio, "open_connection", return_value=(reader, writer)) as dial:
+            with self.assertRaisesRegex(relay.StreamError, "insecure redirect"):
+                await anext(relay.source("https://radio.example:8888/live", None))
+            self.assertEqual(dial.await_args.kwargs["server_hostname"], "radio.example")
+            self.assertTrue(dial.await_args.kwargs["ssl"].check_hostname)
+
     async def test_policy(self):
         for url in ("http://other.example/", "https://radio.example:80/",
                     "http://user@radio.example/", "http://radio.example/#x",
@@ -64,8 +105,8 @@ class RelayTests(unittest.IsolatedAsyncioTestCase):
 
     @staticmethod
     def connector(server):
-        async def local(host, port):
-            if (host, port) != ("radio.example", 443):
+        async def local(host, port, *, secure):
+            if not secure or (host, port) != ("radio.example", 443):
                 raise AssertionError("Unexpected destination")
             return await asyncio.open_connection("127.0.0.1", server.sockets[0].getsockname()[1])
         return local
@@ -113,7 +154,7 @@ class RelayTests(unittest.IsolatedAsyncioTestCase):
         self.addAsyncCleanup(mgr.stop)
         server = await HttpServer(mgr, "127.0.0.1", 0).start()
         self.addAsyncCleanup(server.stop)
-        server.relay_hosts = HOSTS
+        server.relay_hosts = None
         await mgr.start()
         spk = next(iter(mgr.speakers.values()))
         while not spk.state["online"]:

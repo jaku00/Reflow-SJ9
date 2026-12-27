@@ -13,7 +13,7 @@ This optional HACS custom integration connects Home Assistant to the existing Re
 1. Open the Reflow web interface and select **Online services** and **Add by URL**.
 2. Enter a direct HTTP(S) MP3, AAC or AAC+ stream URL, then enter a short, distinct station name. A station website or playlist is not a direct stream.
 3. Choose **Add favorite**. Saving does not start playback. If moving an older browser-only favorite, expand **Previous favorites on this browser**, select the entry and review it first.
-4. Use **Edit** or **Delete** in Reflow to manage the list. Home Assistant reads it again every 10 seconds. New station domains and redirect hosts must be explicitly permitted in MUSICFLOW_RELAY_HOSTS. Avoid URLs with passwords or access tokens.
+4. Use **Edit** or **Delete** in Reflow to manage the list. Home Assistant reads it again every 10 seconds. Gateway 1.6.3 checks public station destinations and redirects automatically when MUSICFLOW_RELAY_HOSTS is omitted. Avoid URLs with passwords or access tokens.
 
 ## HACS installation
 

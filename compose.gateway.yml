@@ -1,6 +1,6 @@
 services:
   prepare-data:
-    image: ghcr.io/jaku00/reflow-sj9:1.6.2
+    image: ghcr.io/jaku00/reflow-sj9:1.6.3
     user: "0:0"
     network_mode: none
     read_only: true
@@ -14,7 +14,7 @@ services:
     depends_on:
       prepare-data:
         condition: service_completed_successfully
-    image: ghcr.io/jaku00/reflow-sj9:1.6.2
+    image: ghcr.io/jaku00/reflow-sj9:1.6.3
     container_name: reflow-sj9
     network_mode: host
     restart: unless-stopped
@@ -32,7 +32,6 @@ services:
       MUSICFLOW_SPEAKER: "192.0.2.29"
       MUSICFLOW_CLIENT_NETWORK: "192.0.2.0/24"
       # MUSICFLOW_MA_ORIGIN: "http://192.168.1.15:8097"  # optional, match HACS settings
-      MUSICFLOW_RELAY_HOSTS: "wxradio.org,icecast.live.yle.fi,ice.leviracloud.eu"
     logging:
       driver: json-file
       options:
