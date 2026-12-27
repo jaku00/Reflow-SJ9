@@ -2,6 +2,7 @@ name: Build and verify SJ9 images
 on:
   push:
     branches: [main]
+    tags: ['gateway-v*']
     paths:
       - 'musicflow/**'
       - 'tests/**'
@@ -26,6 +27,11 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
+      - name: Check gateway version
+        run: |
+          version=$(python -S -c 'from musicflow import __version__; print(__version__)')
+          python -S tools/check_release.py gateway "$version"
+          echo "VERSION=$version" >> "$GITHUB_ENV"
       - name: Test source
         run: |
           python -S -m unittest discover -v
@@ -37,7 +43,7 @@ jobs:
           docker pull python:3.12-slim-bookworm
           base=$(docker image inspect python:3.12-slim-bookworm --format '{{index .RepoDigests 0}}')
           echo "Base image $base" >> "$GITHUB_STEP_SUMMARY"
-          docker build --build-arg PYTHON_IMAGE="$base" --label org.opencontainers.image.source="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" --label org.opencontainers.image.revision="$GITHUB_SHA" -t "$IMAGE:gateway" .
+          docker build --label org.opencontainers.image.version="$VERSION" --build-arg PYTHON_IMAGE="$base" --label org.opencontainers.image.source="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" --label org.opencontainers.image.revision="$GITHUB_SHA" -t "$IMAGE:gateway" .
           git archive HEAD tests | tar -x -C "$RUNNER_TEMP"
           docker build -t "$IMAGE:check" -f - "$RUNNER_TEMP/tests" <<'EOF'
           FROM ghcr.io/jaku00/reflow-sj9:gateway
@@ -65,12 +71,24 @@ jobs:
         run: |
           echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           for role in check gateway; do
-            docker tag "$IMAGE:$role" "$IMAGE:$role-$GITHUB_SHA"
-            docker push "$IMAGE:$role-$GITHUB_SHA"
-            docker push "$IMAGE:$role"
+            if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+              tag="$VERSION"
+              if [[ "$role" == check ]]; then tag="check-$VERSION"; fi
+              docker tag "$IMAGE:$role" "$IMAGE:$tag"
+              docker push "$IMAGE:$tag"
+            else
+              docker tag "$IMAGE:$role" "$IMAGE:$role-$GITHUB_SHA"
+              docker push "$IMAGE:$role-$GITHUB_SHA"
+              docker push "$IMAGE:$role"
+            fi
           done
       - name: Verify anonymous gateway pull and revision
         run: |
           config=$(mktemp -d)
-          docker --config "$config" pull "$IMAGE:gateway-$GITHUB_SHA"
-          test "$(docker image inspect "$IMAGE:gateway-$GITHUB_SHA" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}')" = "$GITHUB_SHA"
+          tag="gateway-$GITHUB_SHA"
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            tag="$VERSION"
+            docker --config "$config" pull "$IMAGE:check-$VERSION"
+          fi
+          docker --config "$config" pull "$IMAGE:$tag"
+          test "$(docker image inspect "$IMAGE:$tag" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}')" = "$GITHUB_SHA"

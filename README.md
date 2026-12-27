@@ -6,7 +6,9 @@ Independent MIT-licensed fork of Reflow for one LG SJ9 soundbar.
 
 **Start with the [pull-only Synology check](compose.pull.yml).** Paste the entire file into Container Manager following [these instructions](SYNOLOGY-CHECK.md). The root docker-compose.yml file is for live deployment only. All 192.0.2.x addresses below are documentation examples. Replace them in a private deployment copy before live use.
 
-**Version:** 1.5.0-local.1 (prototype)
+**Docker gateway 1.5.0** and [Home Assistant releases](https://github.com/jaku00/Reflow-SJ9/releases) use independent versions.
+
+For Synology use the exact gateway tag in [compose.gateway.yml](compose.gateway.yml). Keep the existing favorites volume when upgrading. See [release instructions](RELEASING.md).
 **Origin:** [Reflow](https://github.com/jean-pgt/reflow), MIT license; uploaded source archive commit identifier `f82f3e16a05fef064a319774f5380eecf2087e4c`.
 Original license is retained. The source archive identifier was recorded, not independently authenticated.
 
@@ -119,7 +121,7 @@ Run `./Validate-Gateway.ps1` in PowerShell with a local default Docker Engine ru
 
 This check still needs a Docker run. It does not validate DSM host networking, scan the image, pin the base digest or demonstrate audible playback.
 
-### Optional Music Assistant relay (gateway 1.5.0-local.1)
+### Optional Music Assistant relay (gateway 1.5.0)
 
 Set MUSICFLOW_MA_ORIGIN to the exact same private HTTP origin as in HACS 1.1.0, including the stream port. Recreate the gateway with the existing named favorites volume. No HACS reinstall is needed. Leave this variable unset for direct playback. For relay testing use High quality, compressed and Continuous stream with ICY off. Restart playback from the Music Assistant queue after upgrading.
 

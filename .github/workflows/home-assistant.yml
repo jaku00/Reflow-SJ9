@@ -1,6 +1,8 @@
 name: Home Assistant integration
 on:
   push:
+    branches: [main]
+    tags: ['[0-9]*']
     paths:
       - "custom_components/**"
       - "hacs.json"
@@ -20,6 +22,7 @@ jobs:
           persist-credentials: false
       - name: Validate package and gateway
         run: |
+          python -S tools/check_release.py hacs
           python -S ha_tests/package_check.py
           python -S ha_tests/test_streams.py
           python -S -m unittest discover -v
@@ -35,3 +38,21 @@ jobs:
           docker run --rm --network ha-test --cap-drop ALL --security-opt no-new-privileges:true \
             -v "$PWD:/work:ro" -w /work --entrypoint python \
             ghcr.io/home-assistant/home-assistant:stable -u -m ha_tests.core_smoke
+
+  release:
+    if: github.ref_type == 'tag' && github.event_name == 'push'
+    needs: integration
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Publish tested HACS release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --verify-tag --repo "$GITHUB_REPOSITORY" \
+            --title "Reflow SJ9 for Home Assistant $GITHUB_REF_NAME" \
+            --notes-file "releases/hacs-$GITHUB_REF_NAME.md"

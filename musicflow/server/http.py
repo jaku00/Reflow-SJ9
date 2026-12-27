@@ -9,7 +9,7 @@ import sqlite3
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
-from .. import protocol as p
+from .. import __version__, protocol as p
 from . import favorites
 from .ma_streams import allowed_stream, valid_origin
 from .relay import Relay, StreamError, destination
@@ -252,7 +252,7 @@ class HttpServer:
                 return await self._send(writer, 429, {"error": "Too many event streams"})
             return await self._events(writer)
         if path == "/api/info" and method == "GET":
-            return await self._send(writer, 200, {"name": "Reflow Local", "version": "1.5.0-local.1",
+            return await self._send(writer, 200, {"name": "Reflow Local", "version": __version__,
                 "music_assistant_relay": bool(self.ma_origin),
                 "airplay": False, "relay_enabled": bool(self.relay_hosts),
                 "relay": self.relay.info() if self.relay else {"active": False}})
