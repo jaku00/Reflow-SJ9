@@ -114,8 +114,15 @@ class MusicFlowClient:
         reply = reply or REPLY_OF.get(msg, msg)
         fut = asyncio.get_running_loop().create_future()
         self._waiters.setdefault(reply, []).append(fut)
-        await self.send(msg, data)
-        return await asyncio.wait_for(fut, timeout)
+        try:
+            await self.send(msg, data)
+            return await asyncio.wait_for(fut, timeout)
+        finally:
+            pending = self._waiters.get(reply)
+            if pending and fut in pending:
+                pending.remove(fut)
+                if not pending:
+                    self._waiters.pop(reply, None)
 
     # ------------------------------------------------------------ info
     async def product_info(self) -> dict:

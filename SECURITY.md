@@ -20,7 +20,7 @@ AirConnect 1.12.8: source uses unsafe unbounded string copies and externally inf
 - https://www.openssl-library.org/news/openssl-3.5-notes/index.html
 
 ## Remaining risk
-The service accepts unauthenticated control requests from the allowed LAN. It is not designed for WAN or guest access. Host networking removes network namespace isolation. User-allowed URLs may cause the speaker itself to make network requests; external artwork disabled on the UI. Legacy protocol encryption uses shared static key material and is not end-to-end authentication. Physical speaker behavior not known. Python base tag must be pinned/scanned for regular production use. Local tests are not a penetration test.
+The service accepts unauthenticated control requests from the allowed LAN. It is not designed for WAN or guest access. Host networking removes network namespace isolation. User-allowed URLs may cause the speaker itself to make network requests; external artwork disabled on the UI. Legacy protocol encryption uses shared static key material and is not end-to-end authentication. Physical speaker behavior not known. The default Python base is digest-pinned. GitHub Actions scans both Docker images with Trivy before publication and blocks critical findings with available fixes. Review remaining findings and refresh the digest for security updates. Local tests are not a penetration test.
 
 ## Shared station data
 

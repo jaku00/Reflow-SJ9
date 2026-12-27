@@ -37,6 +37,7 @@ class Speaker:
             "eq": {}, "led": info.led if info else True, "play": {}, "sleep": 0,
             "network": p.NETWORK_TYPES.get(info.network, "") if info else "",
         }
+        self.play_uri = None
         self._task = None
 
     # ------------------------------------------------------------ lifecycle
@@ -60,12 +61,21 @@ class Speaker:
                 await self._refresh_all()
                 self._set(online=True)
                 delay = 2
+                missed = 0
                 n = 0
                 while self.client.connected:
                     await asyncio.sleep(1)
                     n += 1
                     if n % 3 == 0:  # light polling: not everything is pushed
-                        await self._safe(self._refresh_play)
+                        try:
+                            await self._refresh_play()
+                            missed = 0
+                        except asyncio.TimeoutError:
+                            missed += 1
+                            if missed >= 2:
+                                raise ConnectionError("Speaker stopped responding") from None
+                        except (KeyError, TypeError):
+                            continue
                     if n % 30 == 0:
                         await self._safe(self._refresh_info)
             except asyncio.CancelledError:
@@ -109,6 +119,7 @@ class Speaker:
 
     async def _refresh_play(self):
         d = (await self.client.play_info()).get("data", {})
+        self.play_uri = d.get("uri")
         self._set(play=_play(d))
 
     async def _refresh_eq(self):
@@ -127,6 +138,7 @@ class Speaker:
         elif msg in ("FUNC_INFO", "FUNC_INFO_REQ"):
             self._set(function=d.get("type", self.state["function"]))
         elif msg in ("PLAY_INFO", "PLAY_INFO_REQ"):
+            self.play_uri = d.get("uri")  # private, never include the session URL in API state
             self._set(play=_play(d))
         elif msg in ("EQ_NOTI_CHG", "EQ_INFO_REQ"):
             self._set(eq=d)

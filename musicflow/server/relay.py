@@ -138,6 +138,7 @@ class Relay:
         self.path = None
         self.mime = None
         self.buffer = bytearray()
+        self.start_retries = 0
         self.received = self.sent = self.clients = self.retries = 0
         self.last = time.monotonic()
         self.changed = asyncio.Event()
@@ -155,7 +156,7 @@ class Relay:
 
     def info(self):
         return dict(active=not self.closed, source="music_assistant" if self.ma else "station", mime=self.mime, received=self.received, sent=self.sent,
-                    clients=self.clients, retries=self.retries, error=self.error)
+                    clients=self.clients, retries=self.retries, start_retries=self.start_retries, error=self.error)
 
     async def run(self, url, hosts):
         failures = 0
@@ -207,9 +208,9 @@ class Relay:
                                 self.error = "Speaker did not finish reading the stream"
                                 return
                         return
-                    self.error = "Station disconnected or timed out"
+                    self.error = "Stream disconnected or timed out" if self.ma else "Station disconnected or timed out"
                 except (OSError, asyncio.IncompleteReadError, TimeoutError):
-                    self.error = "Station disconnected or timed out"
+                    self.error = "Stream disconnected or timed out" if self.ma else "Station disconnected or timed out"
                 finally:
                     await stream.aclose()
                 if time.monotonic() - started > 60:

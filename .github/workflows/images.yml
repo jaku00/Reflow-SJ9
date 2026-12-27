@@ -40,8 +40,9 @@ jobs:
           node tests/favorites_ui.js
       - name: Build Linux AMD64 gateway and isolated test companion
         run: |
-          docker pull python:3.12-slim-bookworm
-          base=$(docker image inspect python:3.12-slim-bookworm --format '{{index .RepoDigests 0}}')
+          base=$(sed -n 's/^ARG PYTHON_IMAGE=//p' Dockerfile)
+          [[ "$base" =~ ^python:3\.12-slim-bookworm@sha256:[a-f0-9]{64}$ ]]
+          docker pull "$base"
           echo "Base image $base" >> "$GITHUB_STEP_SUMMARY"
           docker build --label org.opencontainers.image.version="$VERSION" --build-arg PYTHON_IMAGE="$base" --label org.opencontainers.image.source="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" --label org.opencontainers.image.revision="$GITHUB_SHA" -t "$IMAGE:gateway" .
           git archive HEAD tests | tar -x -C "$RUNNER_TEMP"
@@ -64,6 +65,18 @@ jobs:
             docker run --rm -i --network none --read-only --cap-drop ALL \
               --security-opt no-new-privileges:true -v "$volume:/data" \
               "$IMAGE:gateway" python -S - "$phase" < tests/volume_smoke.py
+          done
+      - name: Scan release images with checksum-pinned Trivy
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 https://github.com/aquasecurity/trivy/releases/download/v0.77.0/trivy_0.77.0_Linux-64bit.tar.gz -o scanner.tgz
+          echo 'c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6  scanner.tgz' | sha256sum -c -
+          tar xzf scanner.tgz trivy
+          for role in gateway check; do
+            ./trivy image --image-src docker --scanners vuln --no-progress --format json -o "$role.json" "$IMAGE:$role"
+            jq -r --arg role "$role" '[$role, ([.Results[]?.Vulnerabilities[]?] | group_by(.Severity)[] | "\(.length) \(.[0].Severity)")] | join(" ")' "$role.json" | tee -a "$GITHUB_STEP_SUMMARY"
+            ./trivy convert --format table --severity HIGH,CRITICAL "$role.json"
+            jq -e '[.Results[]?.Vulnerabilities[]? | select(.Severity=="CRITICAL" and (.FixedVersion // "")!="")] | length == 0' "$role.json"
           done
       - name: Publish verified images
         env:

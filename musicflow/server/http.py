@@ -77,6 +77,7 @@ class HttpServer:
         self.ma_origin = os.getenv("MUSICFLOW_MA_ORIGIN", "").strip().removesuffix("/")
         if self.ma_origin and not valid_origin(self.ma_origin):
             raise ValueError("MUSICFLOW_MA_ORIGIN must be http://private-IPv4:port")
+        self._watch = None
         self.relay_hosts = {h.strip().lower() for h in os.getenv("MUSICFLOW_RELAY_HOSTS", "").split(",") if h.strip()}
         self.relay = None
 
@@ -86,6 +87,9 @@ class HttpServer:
         return self
 
     async def stop(self):
+        if self._watch:
+            self._watch.cancel()
+            await asyncio.gather(self._watch, return_exceptions=True)
         if self.relay:
             self.relay.close()
             await asyncio.gather(self.relay.task, return_exceptions=True)
@@ -131,7 +135,10 @@ class HttpServer:
                 return await self._send(writer, 403, {"error": "Cross-origin request rejected"})
             if "transfer-encoding" in headers:
                 raise ValueError("Unsupported transfer encoding")
-            length = int(headers.get("content-length", "0"))
+            raw_length = headers.get("content-length", "0")
+            if not raw_length.isascii() or not raw_length.isdecimal():
+                raise ValueError("Invalid content length")
+            length = int(raw_length)
             if not 0 <= length <= 8192:
                 return await self._send(writer, 413, {"error": "Invalid body length"})
             if method == "POST" and headers.get("content-type", "").split(";")[0].strip().lower() != "application/json":
@@ -175,6 +182,29 @@ class HttpServer:
                       f"{SECURITY_HEADERS}\r\n").encode() + data)
         await asyncio.wait_for(writer.drain(), 5)
 
+    async def _watch_start(self, spk, relay, url, client):
+        # Only retry this exact session, before the first byte goes out.
+        for attempt in range(2):
+            await asyncio.sleep(15)
+            if (relay is not self.relay or relay.closed or relay.sent or relay.clients
+                    or not spk.state["online"] or spk.client is not client
+                    or spk.state["function"] != 0
+                    or spk.state["play"].get("state") != "buffering"
+                    or (spk.play_uri and spk.play_uri != url)):
+                return
+            if attempt:
+                relay.error = "SJ9 still buffering without audio requests after one retry"
+                relay.close()
+                return
+            relay.start_retries += 1
+            try:
+                await asyncio.wait_for(spk.command("play_url", url), 4)
+            except OSError:
+                if relay is self.relay and not relay.closed:
+                    relay.error = "SJ9 unreachable during playback retry"
+                    relay.close()
+                return
+
     async def _command(self, spk, action, value):
         # HACS 1.1 uses play_url. Keep station redirects and direct playback
         # entirely separate from this opt-in private upstream.
@@ -189,7 +219,11 @@ class HttpServer:
                 destination(value, self.relay_hosts)
             if not spk.state["online"]:
                 raise ConnectionError
-        if action in ("play_relay", "play_url", "stop", "function", "next", "previous"):
+        replace = action in ("play_relay", "play_url", "stop", "function", "next", "previous")
+        if (replace or action == "pause") and self._watch:
+            self._watch.cancel()
+            self._watch = None
+        if replace:
             if self.relay:
                 self.relay.close()
                 self.relay = None
@@ -200,7 +234,11 @@ class HttpServer:
             await asyncio.wait_for(relay.ready.wait(), 16)
             if relay.closed or relay is not self.relay:
                 raise StreamError(relay.error or "Relay stopped")
-            await spk.command("play_url", f"http://{self.host}:{self.port}{relay.path}")
+            url = f"http://{self.host}:{self.port}{relay.path}"
+            client = spk.client
+            await spk.command("play_url", url)
+            if relay is self.relay and not relay.closed:
+                self._watch = asyncio.create_task(self._watch_start(spk, relay, url, client))
         except asyncio.TimeoutError:
             relay.close()
             raise StreamError("Relay timed out") from None

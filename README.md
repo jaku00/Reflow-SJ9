@@ -6,7 +6,9 @@ Independent MIT-licensed fork of Reflow for one LG SJ9 soundbar.
 
 **Start with the [pull-only Synology check](compose.pull.yml).** Paste the entire file into Container Manager following [these instructions](SYNOLOGY-CHECK.md). The root docker-compose.yml file is for live deployment only. All 192.0.2.x addresses below are documentation examples. Replace them in a private deployment copy before live use.
 
-**Docker gateway 1.5.1** and [Home Assistant releases](https://github.com/jaku00/Reflow-SJ9/releases) use independent versions.
+**Docker gateway 1.5.2** and [Home Assistant releases](https://github.com/jaku00/Reflow-SJ9/releases) use independent versions.
+
+Gateway 1.5.2 reconnects after two consecutive playback poll timeouts. If the SJ9 stays buffering on the same network session without requesting audio, the gateway retries once after 15 seconds and closes the stalled relay after another 15 seconds. Check start_retries in /api/info. Recovery does not change volume.
 
 Gateway 1.5.1 shows Dolby Atmos as an automatic status when the SJ9 reports it. Manual sound presets are disabled in the web interface while Atmos is active.
 
@@ -101,7 +103,7 @@ Get the actual speaker ID from GET /api/speakers; URL-encode it for routing. For
 - No writable settings API or process-launching bridge installed. No authentication by request; any allowed LAN client can send commands. HTTP is plaintext. Do not expose this service outside the trusted LAN. Host networking shares the host network namespace.
 - Host and Origin checks, source subnet restriction, JSON body/type validation and size/time/connection limits reduce attack surface; not a substitute for authentication or a formal security audit. Arbitrary HTTP(S) stream URLs are sent to the speaker, including local URLs, so trusted clients only. Remote artwork requests are disabled.
 - Container runs with a numeric unprivileged user, read-only root filesystem, no Linux capabilities and no-new-privileges. Only the dedicated favorites volume is writable.
-- Official Python image tag is mutable; a base image digest and vulnerability scan are still required before a production rollout. Use `PYTHON_IMAGE` build argument with a verified digest for reproducibility. Docker reference: https://docs.docker.com/build/building/best-practices/#pin-base-image-versions
+- The default Python base is digest-pinned. GitHub Actions scans both Docker images with Trivy before publication and blocks critical findings with available fixes. Review remaining findings and refresh the digest for security updates.
 - GitHub Actions runs isolated Docker tests before publication. A temporary PC relay demonstrated audible live weather radio playback on an SJ9. The DSM MP3 relay was also confirmed audible. SJ9 AAC and AAC+ decoding remains unverified.
 - Real LG SJ9 direct URL playback, input switching, wake behavior, and Music Assistant coexistence remain unverified. User interface JS was syntax-checked, not visually/browser tested. This is a prototype for controlled local testing, not a certified production image.
 - Future AirPlay container is not included or enabled; refer to ROADMAP.md and SECURITY.md.

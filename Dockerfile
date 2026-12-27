@@ -1,5 +1,4 @@
-# Set PYTHON_IMAGE to a verified digest before a production rollout.
-ARG PYTHON_IMAGE=python:3.12-slim-bookworm
+ARG PYTHON_IMAGE=python:3.12-slim-bookworm@sha256:632b142d1919e68b62ff253ce73cec78dc0ea7ae7809f096f50e36311ac3d0b2
 FROM ${PYTHON_IMAGE}
 WORKDIR /app
 RUN mkdir -m 0700 /data && chown 10001:10001 /data
