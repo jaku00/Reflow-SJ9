@@ -2,6 +2,7 @@ import asyncio
 import json
 from pathlib import Path
 import tempfile
+from unittest.mock import patch
 import unittest
 
 from musicflow.server.__main__ import FixedSpeakerManager
@@ -15,7 +16,7 @@ class FavoritesTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        self.path = Path(tmp.name) / "favorites.sqlite3"
+        self.path = Path(tmp.name) / "favorites.ini"
         await self.start_server()
 
     async def start_server(self):
@@ -70,6 +71,44 @@ class FavoritesTests(unittest.IsolatedAsyncioTestCase):
         await self.request("/edit", ITEM, 400)
         await self.request("/other", ITEM, 404)
         self.assertEqual(await self.request(), [])
+
+    async def test_manual_edit_backup_and_conflict(self):
+        before, = await self.request("/add", ITEM)
+        manual = self.path.read_text(encoding="utf8").replace(ITEM["name"], "Manual")
+        self.path.write_text(manual, encoding="utf-8-sig")
+        raw = self.path.read_bytes()
+        changed, = await self.request()
+        self.assertEqual(changed["name"], "Manual")
+        await self.request("/edit", before, 409)
+        await self.request("/edit", dict(changed, name="Web"))
+        self.assertEqual(self.path.with_suffix(".ini.bak").read_bytes(), raw)
+
+    async def test_invalid_file_is_never_replaced(self):
+        await self.request("/add", ITEM)
+        backup = self.path.with_suffix(".ini.bak")
+        saved = backup.read_bytes()
+        for bad in [b"", b"bad", b"[Station1]\nname=x\nurl=file:///invalid",
+                    b"[Station1]\nname=x\nurl=https://radio.example\n[Station1]",
+                    b"[Station1]\nname=x\nurl=https://user@radio.example"]:
+            self.path.write_bytes(bad)
+            await self.request("/add", ITEM, 503)
+            self.assertEqual(self.path.read_bytes(), bad)
+            self.assertEqual(backup.read_bytes(), saved)
+        self.path.unlink()
+        await self.request(expected=503)
+        self.assertFalse(self.path.exists())
+
+    async def test_failed_replace_preserves_list(self):
+        await self.request("/add", ITEM)
+        raw = self.path.read_bytes()
+        with patch("musicflow.server.favorites.os.replace", side_effect=OSError):
+            await self.request("/add", dict(ITEM, url=ITEM["url"] + "2"), 503)
+        self.assertEqual(self.path.read_bytes(), raw)
+
+    async def test_standalone_without_sqlite(self):
+        with patch.dict("sys.modules", {"sqlite3": None}):
+            saved = await self.request("/add", ITEM)
+            self.assertEqual(await self.request(), saved)
 
     async def test_storage_error(self):
         self.server.favorites_path = self.path / "missing" / "db"

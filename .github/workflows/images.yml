@@ -59,8 +59,8 @@ jobs:
       - name: Verify favorites across two non-root containers
         run: |
           docker compose -f compose.gateway.yml config --quiet
-          volume=$(docker volume create)
-          trap 'docker volume rm "$volume"' EXIT
+          volume=$(mktemp -d)
+          docker run --rm --network none --read-only --cap-drop ALL --cap-add CHOWN --user 0:0 --security-opt no-new-privileges:true -v "$volume:/data" "$IMAGE:gateway" python -IS -c "import os; os.chown('/data', 10001, 10001)"
           for phase in write read; do
             docker run --rm -i --network none --read-only --cap-drop ALL \
               --security-opt no-new-privileges:true -v "$volume:/data" \

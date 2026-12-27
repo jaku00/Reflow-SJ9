@@ -217,6 +217,5 @@ table.infos tr:hover td { background: none; }
 .radio-favorites .ligne { gap: .5rem; flex-wrap: wrap; padding: 5px 0; }
 .radio-favorites .ligne button { white-space: normal; }
 #station-status:empty { display: none; }
-#browser-stations summary { cursor: pointer; }
 .radio-favorites .ligne button:first-child { flex: 1; text-align: left; overflow-wrap: anywhere; min-width: 0; }
 .radio-favorites { touch-action: pan-y; overscroll-behavior: contain; }

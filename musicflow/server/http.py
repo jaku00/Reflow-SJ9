@@ -5,7 +5,6 @@ import json
 import logging
 import mimetypes
 import os
-import sqlite3
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
@@ -72,7 +71,7 @@ class HttpServer:
         self._server = None
         self._conns = set()
         self._events_count = 0
-        self.favorites_path = Path("/data/favorites.sqlite3")
+        self.favorites_path = Path("/data/favorites.ini")
         self._favorites_lock = asyncio.Lock()
         self.ma_origin = os.getenv("MUSICFLOW_MA_ORIGIN", "").strip().removesuffix("/")
         if self.ma_origin and not valid_origin(self.ma_origin):
@@ -266,13 +265,7 @@ class HttpServer:
                 if key in fields and (type(fields[key]) is not int or not 1 <= fields[key] < 2**53):
                     raise ValueError("Invalid favorite identifier")
             if "url" in keys:
-                name = fields["name"]
-                if not isinstance(name, str) or not name.isprintable() or not 1 <= len(name.strip()) <= 80:
-                    raise ValueError("Use a station name of 1–80 characters")
-                fields["name"] = name.strip()
-                url = validate_command("play_url", fields["url"])
-                if not url.isprintable() or "\\" in url or "#" in url or urlsplit(url).port == 0:
-                    raise ValueError("Invalid station URL")
+                favorites.validate(fields["name"], fields["url"])
             async with self._favorites_lock:
                 result = await asyncio.to_thread(favorites.update, self.favorites_path, action, fields)
         except (json.JSONDecodeError, UnicodeError, RecursionError):
@@ -281,8 +274,8 @@ class HttpServer:
             return await self._send(writer, 400, {"error": str(exc)})
         except favorites.Conflict as exc:
             return await self._send(writer, 409, {"error": str(exc)})
-        except sqlite3.Error:
-            return await self._send(writer, 503, {"error": "Favorites unavailable. Check the /data volume."})
+        except OSError:
+            return await self._send(writer, 503, {"error": "Favorites unavailable. Check favorites.ini, and data folder permissions."})
         return await self._send(writer, 200, result)
 
     async def _route(self, method, path, body, writer):

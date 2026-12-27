@@ -1,12 +1,26 @@
 services:
+  prepare-data:
+    image: ghcr.io/jaku00/reflow-sj9:1.6.2
+    user: "0:0"
+    network_mode: none
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [CHOWN]
+    security_opt: ["no-new-privileges:true"]
+    volumes:
+      - ./data:/data
+    command: ["python", "-IS", "-c", "import os; os.chown('/data', 10001, 10001)"]
   reflow:
-    image: ghcr.io/jaku00/reflow-sj9:1.6.1
+    depends_on:
+      prepare-data:
+        condition: service_completed_successfully
+    image: ghcr.io/jaku00/reflow-sj9:1.6.2
     container_name: reflow-sj9
     network_mode: host
     restart: unless-stopped
     read_only: true
     volumes:
-      - favorites:/data
+      - ./data:/data
     cap_drop:
       - ALL
     security_opt:
@@ -24,8 +38,3 @@ services:
       options:
         max-size: "5m"
         max-file: "2"
-
-volumes:
-  favorites:
-    name: reflow-sj9-favorites
-

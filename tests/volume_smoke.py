@@ -3,6 +3,7 @@ import asyncio
 import json
 import os
 import sys
+from pathlib import Path
 import urllib.request
 
 from musicflow.server.__main__ import FixedSpeakerManager
@@ -28,6 +29,8 @@ async def main(phase):
             await asyncio.to_thread(request, "/add", station)
         saved, = await asyncio.to_thread(request)
         assert all(saved[k] == v for k, v in station.items())
+        assert Path("/data/favorites.ini.bak").is_file()
+        assert "name = Volume test" in Path("/data/favorites.ini").read_text()
         print("PASS favorites volume", phase)
     finally:
         await server.stop()

@@ -29,7 +29,7 @@ async function api(path, body) {
 const commands = [];
 const context = { $, URL, api, document: {createElement: element},
   cmd: (action, value) => commands.push([action, value]),
-  confirm: () => allow, localStorage: {getItem: () => JSON.stringify([old])} };
+  confirm: () => allow };
 vm.runInNewContext(src.slice(src.indexOf("const radioCard"), src.indexOf('$("scan").onclick')), context);
 async function test() {
   $("radio-card").hidden = true;
@@ -44,7 +44,8 @@ async function test() {
   context.selectSource(0, 5);
   assert.deepEqual(commands, [["function", 5], ["function", 0]]);
   assert.equal($("radio-card").hidden, true);
-  await $("open-url").onclick();
+  assert(!html.includes('id="open-url"'));
+  await context.openRadio();
   $("manual-radio").onclick();
   assert.equal($("station-editor").hidden, false);
   $("cancel-station").onclick();
@@ -52,7 +53,9 @@ async function test() {
   assert.equal($("gateway-version").textContent, "vtest");
   const list = $("radio-favorites");
   assert.equal(list.children.length, 0);
-  $("browser-list").children[0].onclick();
+  $("manual-radio").onclick();
+  $("station-name").value = old.name;
+  $("url").value = old.url;
   assert.equal(stored.length, 0);
   await $("save-station").onclick();
   assert.equal(stored[0].url, old.url);

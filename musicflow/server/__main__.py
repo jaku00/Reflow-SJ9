@@ -6,6 +6,7 @@ import logging
 import os
 import signal
 
+from . import favorites
 from .http import HttpServer
 from .manager import SpeakerManager
 from .. import protocol as p
@@ -34,6 +35,11 @@ async def serve(host, port, speaker, network):
     stop = asyncio.Event()
     for sig in (signal.SIGINT, signal.SIGTERM):
         asyncio.get_running_loop().add_signal_handler(sig, stop.set)
+    if server.favorites_path.parent.is_dir():
+        try:
+            await asyncio.to_thread(favorites.update, server.favorites_path, "list", {})
+        except OSError:
+            logging.error("Favorites unavailable. Check /data permissions and favorites.ini.")
     await server.start()
     try:
         await manager.start()

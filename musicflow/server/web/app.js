@@ -345,10 +345,9 @@ $("rename").addEventListener("change", () => {
 const radioCard = $("radio-card");
 function setRadioVisible(visible) {
   radioCard.hidden = !visible;
-  $("open-url").setAttribute("aria-expanded", String(visible));
 }
 function selectSource(source, current) {
-  if (source === 5) $("open-url").onclick();
+  if (source === 5) openRadio();
   else setRadioVisible(false);
   if (source !== current) cmd("function", source);
 }
@@ -368,7 +367,7 @@ function describeRelay(info) {
       : "Use MP3, AAC or AAC+ from a configured station host. This mode also applies to favorites.");
 }
 $("relay-mode").onchange = () => describeRelay();
-$("open-url").onclick = async () => {
+async function openRadio() {
   const opening = radioCard.hidden;
   setRadioVisible(true);
   radioCard.scrollIntoView({block: "nearest"});
@@ -381,7 +380,7 @@ $("open-url").onclick = async () => {
     describeRelay(info);
     await loadStations();
   } catch (e) { bulle(e.message); }
-};
+}
 let editing = null;
 let stationBusy = false;
 function validStream(value) {
@@ -495,15 +494,6 @@ async function loadStations(action, data) {
 }
 $("refresh-stations").onclick = () => loadStations();
 $("cancel-station").onclick = () => stationForm();
-try {
-  const saved = JSON.parse(localStorage.getItem("reflow.local.radio.v1") || "[]");
-  if (Array.isArray(saved)) for (const item of saved.slice(0, 100)) {
-    if (typeof item?.name !== "string" || typeof item.url !== "string" || !validStream(item.url)) continue;
-    const old = {name: item.name, url: item.url};
-    $("browser-stations").hidden = false;
-    $("browser-list").append(stationButton(old.name, () => stationForm(old)));
-  }
-} catch (_) {}
 $("play-station").onclick = () => playStation($("url").value.trim());
 $("url-form").onsubmit = e => e.preventDefault();
 $("save-station").onclick = () => {

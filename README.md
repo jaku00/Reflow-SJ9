@@ -6,11 +6,11 @@ Independent MIT-licensed fork of Reflow for one LG SJ9 soundbar.
 
 **Start with the [pull-only Synology check](compose.pull.yml).** Paste the entire file into Container Manager following [these instructions](SYNOLOGY-CHECK.md). The root docker-compose.yml file is for live deployment only. All 192.0.2.x addresses below are documentation examples. Replace them in a private deployment copy before live use.
 
-**Docker gateway 1.6.1** and [Home Assistant releases](https://github.com/jaku00/Reflow-SJ9/releases) use independent versions.
+**Docker gateway 1.6.2** and [Home Assistant releases](https://github.com/jaku00/Reflow-SJ9/releases) use independent versions.
 
 ### Find a radio station (gateway 1.6.0)
 
-Select **Online services** to switch input and open the radio card below Source. Use **Internet radio / favorites** to browse without switching inputs. Select **Network (DLNA)** or another input to close the card. Use **Add by URL** for manual entry. Enter at least two characters and optionally a country code such as FI or EE. Choose Search, review the name and URL, then choose Add favorite. Saving is explicit and uses the existing shared volume. Matching URLs are marked Saved. Manual entry remains available.
+Select **Online services** to switch input and open the radio card below Source. Select **Network (DLNA)** or another input to close the card. Use **Add by URL** for manual entry. Enter at least two characters and optionally a country code such as FI or EE. Choose Search, review the name and URL, then choose Add favorite. Saving is explicit and uses the shared INI file. Matching URLs are marked Saved. Manual entry remains available.
 
 Only Search contacts [Radio Browser](https://docs.radio-browser.info/). The gateway sends the search terms and country code over HTTPS. No Music Assistant, TuneIn login or phone is needed for directory lookup. Directory listings may be outdated. Results include MP3, AAC and AAC+ on standard HTTP(S) ports, excluding HLS. Verify unfamiliar hosts before adding them to MUSICFLOW_RELAY_HOSTS. Redirect hosts must also be allowed.
 
@@ -20,7 +20,7 @@ Gateway 1.5.2 reconnects after two consecutive playback poll timeouts. If the SJ
 
 Gateway 1.5.1 shows Dolby Atmos as an automatic status when the SJ9 reports it. Manual sound presets are disabled in the web interface while Atmos is active.
 
-For Synology use the exact gateway tag in [compose.gateway.yml](compose.gateway.yml). Keep the existing favorites volume when upgrading. See [release instructions](RELEASING.md).
+For Synology use the exact gateway tag in [compose.gateway.yml](compose.gateway.yml). Version 1.6.2 starts fresh without importing the old volume. See [release instructions](RELEASING.md).
 **Origin:** [Reflow](https://github.com/jean-pgt/reflow), MIT license; uploaded source archive commit identifier `f82f3e16a05fef064a319774f5380eecf2087e4c`.
 Original license is retained. The source archive identifier was recorded, not independently authenticated.
 
@@ -34,9 +34,9 @@ Original license is retained. The source archive identifier was recorded, not in
 
 ## Prebuilt live gateway with audio relay
 
-Use [compose.gateway.yml](compose.gateway.yml) in the existing DSM project. Replace the documentation addresses with your private LAN values before starting it. This example uses port 8085 and a named volume for favorites. Keep the service on a trusted LAN only.
+Use [compose.gateway.yml](compose.gateway.yml) in the existing DSM project. Replace the documentation addresses with your private LAN values before starting it. This example uses port 8085 and the project data folder for favorites. Keep the service on a trusted LAN only.
 
-Open **Internet radio / favorites**. With MUSICFLOW_RELAY_HOSTS configured, **Relay audio through gateway** starts checked and applies to pasted URLs and favorites. Uncheck for direct playback. Relay mode does not change volume. Reopen the panel for a snapshot of transferred bytes and retries. The POST play_relay action accepts the same JSON as play_url. Stop ends the session and invalidates the URL.
+Open **Online services**. With MUSICFLOW_RELAY_HOSTS configured, **Relay audio through gateway** starts checked and applies to pasted URLs and favorites. Uncheck for direct playback. Relay mode does not change volume. Reopen the panel for a snapshot of transferred bytes and retries. The POST play_relay action accepts the same JSON as play_url. Stop ends the session and invalidates the URL.
 
 The relay passes audio through unchanged. AAC and AAC+ require speaker decoder support. Saving a favorite does not contact the station or expand the relay host list.
 
@@ -44,9 +44,19 @@ The relay passes audio through unchanged. AAC and AAC+ require speaker decoder s
 
 The header displays the running gateway version from /api/info. It does not contact GitHub to check for updates.
 
-The list starts empty. Enter a direct stream URL and an optional name, then choose **Add favorite**. Select the station to play it, **Edit** to change it or **Delete** to remove it for everyone. Reopen the panel or choose **Refresh** to see changes from other clients. Previous browser favorites remain on the original device. Select one under **Previous favorites on this browser**, review the URL and choose **Add favorite** to share it.
+Choose **Add by URL**. Enter a direct stream URL and an optional name, then choose **Add favorite**. Select the station to play it, **Edit** to change it or **Delete** to remove it for everyone. Reopen the panel or choose **Refresh** to see changes from other clients.
 
-The named Docker volume `reflow-sj9-favorites` holds `/data/favorites.sqlite3`. Reuse this volume when replacing the container. Stop the gateway before backing up the volume. Deleting the volume deletes the list. All clients permitted by the LAN rules can read and modify these URLs. Never save credentials or private links.
+Gateway 1.6.2 starts with an empty list in a dedicated ./data directory. The offline prepare-data service changes only the directory owner to UID/GID 10001 and exits. Existing favorites.ini files take precedence. Earlier database volumes are neither mounted nor converted. Keep the old volume separately for rollback if needed.
+
+Edit data/favorites.ini as UTF-8, then choose Refresh. Keep section IDs unique and stable. New sections can use any unused positive number below 2^53. Example:
+
+~~~ini
+[Station1]
+name = Example
+url = https://radio.example/live
+~~~
+
+Web changes replace the file atomically and save the preceding version to favorites.ini.bak. Comments and formatting are regenerated. Avoid simultaneous file and UI edits. Manual edits do not create backups. Invalid files block updates. To recover, stop the gateway, save a copy of the damaged file, restore favorites.ini.bak as favorites.ini and restart. Keep both files private. All permitted clients can read and modify shared URLs. Never save credentials or private links.
 
 GET `/api/favorites` returns the list. JSON POST to `/api/favorites/add` accepts name and url. Send the full entry including id and revision to `/api/favorites/edit`, or just id and revision to `/api/favorites/delete`. Writes return the updated list. HTTP 409 indicates a stale revision, duplicate URL or the 100-station limit.
 
@@ -81,7 +91,7 @@ Official Synology project instructions: https://kb.synology.com/en-global/DSM/he
 
 1. Turn on the SJ9, start the container, open the UI from a trusted LAN browser and confirm the speaker reports Online.
 2. Start at a low volume. Check volume and mute, then restore your preferred value.
-3. Select **Internet radio / favorites**. Paste a known direct **HTTP MP3** stream URL (not a radio website or playlist). Press **Play on speaker**. A success message means the command was sent, not necessarily that audible playback started.
+3. Select **Online services** and **Add by URL**. Paste a known direct **HTTP MP3** stream URL (not a radio website or playlist). Press **Play on speaker**. A success message means the command was sent, not necessarily that audible playback started.
 4. Verify audible audio, stop, start again, and close the browser. Confirm playback continues while the phone/browser is closed.
 5. For relay testing use a direct MP3 stream. Check the counters in /api/info while listening. HLS and playlists are outside the relay format.
 6. Test Music Assistant coexistence by starting playback from the two controllers in turn. They may contend for the same speaker or LG protocol session; do not assume coexistence until tested.
