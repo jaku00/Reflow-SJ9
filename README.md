@@ -4,7 +4,7 @@ Independent MIT-licensed fork of Reflow for one LG SJ9 soundbar.
 
 **Home Assistant:** [Install Reflow SJ9 through HACS](HOME_ASSISTANT.md) to control the gateway and use its shared favorites. The custom integration uses the existing gateway and does not require a separate Docker image.
 
-**Start with the [pull-only Synology check](compose.pull.yml).** Paste the entire file into Container Manager following [these instructions](SYNOLOGY-CHECK.md). The root docker-compose.yml file is for live deployment only. All 192.0.2.x addresses below are documentation examples. Replace them in a private deployment copy before live use.
+**[Install the single-container gateway](#single-container-setup)** with [docker-compose.yml](docker-compose.yml). It pulls the published image and stores favorites in the project folder. Replace the documentation addresses in your private copy. The separate [optional hardware-free check](SYNOLOGY-CHECK.md) uses test containers and is unnecessary for normal operation.
 
 **Docker gateway 1.6.4** and [Home Assistant releases](https://github.com/jaku00/Reflow-SJ9/releases) use independent versions.
 
@@ -20,7 +20,7 @@ Gateway 1.5.2 reconnects after two consecutive playback poll timeouts. If the SJ
 
 Gateway 1.5.1 shows Dolby Atmos as an automatic status when the SJ9 reports it. Manual sound presets are disabled in the web interface while Atmos is active.
 
-For Synology use the exact gateway tag in [compose.gateway.yml](compose.gateway.yml). Keep the same project directory and ./data mount when upgrading from 1.6.2. See [release instructions](RELEASING.md).
+See [release instructions](RELEASING.md) for versioning.
 **Origin:** [Reflow](https://github.com/jean-pgt/reflow), MIT license; uploaded source archive commit identifier `f82f3e16a05fef064a319774f5380eecf2087e4c`.
 Original license is retained. The source archive identifier was recorded, not independently authenticated.
 
@@ -34,7 +34,7 @@ Original license is retained. The source archive identifier was recorded, not in
 
 ## Prebuilt live gateway with audio relay
 
-Use [compose.gateway.yml](compose.gateway.yml) in the existing DSM project. Replace the documentation addresses with your private LAN values before starting it. This example uses port 8085 and the project data folder for favorites. Keep the service on a trusted LAN only.
+Use the [single-container setup](#single-container-setup) below. Keep the service on a trusted LAN only.
 
 Open **Online services**. **Relay audio through gateway** starts checked and applies to pasted URLs and favorites. Uncheck for direct playback. Relay mode does not change volume. Reopen the panel for a snapshot of transferred bytes and retries. The POST play_relay action accepts the same JSON as play_url. Stop ends the session and invalidates the URL.
 
@@ -46,7 +46,7 @@ The header displays the running gateway version from /api/info. It does not cont
 
 Choose **Add by URL**. Enter a direct stream URL and an optional name, then choose **Add favorite**. Select the station to play it, **Edit** to change it or **Delete** to remove it for everyone. Reopen the panel or choose **Refresh** to see changes from other clients.
 
-A fresh installation starts with an empty list in a dedicated ./data directory. The offline prepare-data service changes only the directory owner to UID/GID 10001 and exits. Existing favorites.ini files take precedence. Earlier database volumes are neither mounted nor converted. Keep the old volume separately for rollback if needed.
+The gateway creates `data/favorites.ini` and `data/favorites.ini.bak` on first start. An existing INI file takes precedence. Older SQLite volumes are not mounted or converted.
 
 Edit data/favorites.ini as UTF-8, then choose Refresh. Keep section IDs unique and stable. New sections can use any unused positive number below 2^53. Example:
 
@@ -62,30 +62,48 @@ GET `/api/favorites` returns the list. JSON POST to `/api/favorites/add` accepts
 
 Omit MUSICFLOW_RELAY_HOSTS for automatic public MP3, AAC or AAC+ relay validation. HTTP 80 and HTTPS 443 are supported, plus 8000-8010, 8020, 8030, 8040, 8050, 8060, 8070, 8080, 8090, 8100, 8200, 8300, 8400, 8443, 8500, 8800, 8888 and 9000. Explicit legacy lists still restrict all hops to listed hosts and standard ports. An explicitly empty value disables the station relay. No transcoding or recording. The relay uses a 1 MiB rolling buffer, serves SJ9 range probes and retries transient disconnections up to three times. It expires after about 45 seconds with no audio clients. Avoid credentials and private URLs. See SECURITY.md.
 
-## Deployment values for the local build
+## Single-container setup
 
-| Setting | Default |
-| --- | --- |
-| NAS | Synology NAS, AMD64 |
-| Bind IP | 192.0.2.10 |
-| Port | 8080 |
-| SJ9 | 192.0.2.29 |
-| Allowed client network | 192.0.2.0/24 (example) |
-| Project / container | reflow-local |
-| TCP speaker protocol | 9741 |
-| UDP unicast discovery | 9742 |
+Use [docker-compose.yml](docker-compose.yml) or the identical [compose.gateway.yml](compose.gateway.yml). Both run one non-root gateway on port 8085. The gateway runs as user 10001 and group 10001. The [bind mount](https://docs.docker.com/engine/storage/bind-mounts/) maps the host folder `./data` to `/data` inside the container.
 
-## Alternative local build in DSM Container Manager
+### Upgrading an existing Synology project
 
-1. Extract the **entire** ZIP. Copy the contents to a new folder, e.g. `/volume1/docker/reflow-local`, using File Station. Ensure the folder directly contains `Dockerfile`, `docker-compose.yml` and `musicflow/`.
-2. Verify port 8080 is unused, the NAS and speaker IPs match, and the trusted LAN subnet is correct. Edit `docker-compose.yml` first. Do not overwrite another project.
-3. Container Manager → **Project → Create**. Project name: `reflow-local`. Choose the folder above as the project path/working directory. Upload the supplied `docker-compose.yml` or paste it into the editor; keep the other extracted files in the same folder.
-4. Do not enable a Web Station portal or router port forwarding. Build/start the project. This pulls an official Python base image and copies local source; there is no AirConnect or pip download.
-5. Check the container logs. Verify the service opens at **http://192.0.2.10:8080/**.
-6. If using a DSM firewall, ensure only the trusted LAN can reach TCP 8080. Do not broadly disable the firewall. The app binds to the NAS LAN IP, not every interface.
-7. For rollback, stop only this new Container Manager project. No file shares, HA settings, firmware or LG configuration are replaced. Removing the project is optional. Browser favorites remain in that browser's local storage.
+If you can already save favorites, **skip the permission setup**. Back up your INI files and keep the same project folder, `./data:/data` mapping and private network settings. Replace the project's YAML with the single-service configuration and rebuild. If DSM still lists a stopped `prepare-data` container, remove just that stopped helper. Keep the gateway and the data folder.
 
-Official Synology project instructions: https://kb.synology.com/en-global/DSM/help/ContainerManager/docker_project
+### First installation
+
+1. In File Station, create a dedicated project folder such as `/volume1/docker/reflow-sj9`. On other Linux hosts choose a dedicated project directory. Put the Compose file there or use the same directory as the DSM project path.
+2. Before starting Docker, create the **data** subfolder and assign its owner. Run the following in a NAS administrator shell, replacing the example project path first. On DSM you can also use **Control Panel → Task Scheduler → Create → Scheduled Task → User-defined script**. Run it once as root with the two `sudo` prefixes removed, then remove the task. No scheduled permission changes are needed.
+
+```sh
+cd /volume1/docker/reflow-sj9 || exit 1
+mkdir data || exit 1
+sudo chown 10001:10001 data && sudo chmod 700 data
+```
+
+The commands stop if `data` already exists. If you already created an empty, dedicated folder, verify its location and run just the ownership and mode commands from its parent. Do not use a symlink, change the whole shared folder, grant everyone write access, or run the gateway as root. The gateway needs directory write access to create and replace files atomically. Mode 700 limits normal access to the owner, so use an administrator account for manual edits.
+
+3. In [Synology Container Manager](https://kb.synology.com/en-global/DSM/help/ContainerManager/docker_project), choose **Project → Create**, select the project folder and paste the [raw Compose file](https://raw.githubusercontent.com/jaku00/Reflow-SJ9/main/docker-compose.yml). Replace `MUSICFLOW_HOST` with the NAS LAN IP, `MUSICFLOW_SPEAKER` with the SJ9 IP and `MUSICFLOW_CLIENT_NETWORK` with the trusted LAN subnet in CIDR notation. Leave port 8085 free. Set the optional Music Assistant origin only if needed.
+4. Start the project with Web Station and router port forwarding disabled. On Linux, run `docker compose up -d` from the project directory. Open `http://NAS-IP:8085/` using the NAS IP. Select **Online services**, save a favorite and press **Refresh** to verify persistence.
+
+### If favorites cannot be saved
+
+Check the container logs and `http://NAS-IP:8085/api/favorites` from the trusted LAN. An empty list (`[]`) is valid. For a storage error, stop the project, verify the project path and run `ls -ldn data` and `ls -ln data` there. Check ownership, inherited DSM permissions and the INI format. If the files were restored under a different owner, back them up first. Correct only the dedicated folder and existing regular files as needed, then restart.
+
+```sh
+cd /volume1/docker/reflow-sj9 || exit 1
+test -d data && test ! -L data || exit 1
+sudo chown 10001:10001 data && sudo chmod 700 data || exit 1
+for file in data/favorites.ini data/favorites.ini.bak; do
+  if sudo test -f "$file" && sudo test ! -L "$file"; then
+    sudo chown 10001:10001 "$file" && sudo chmod 600 "$file"
+  fi
+done
+```
+
+### Optional local build
+
+From a source checkout, build with `docker build -t reflow-local:dev .` and change only the image in your private Compose file to `reflow-local:dev`. Use the same data permissions and LAN settings.
 
 ## First SJ9 test (manual)
 
@@ -99,7 +117,7 @@ Official Synology project instructions: https://kb.synology.com/en-global/DSM/he
 
 ## API for future Android app
 
-Base URL: `http://192.0.2.10:8080`. Use the literal LAN IP. No login, HTTPS or CORS; clients on the permitted LAN can control the speaker. Native apps should send JSON POSTs, no custom Origin needed. Browser apps must be same-origin.
+Base URL: `http://192.0.2.10:8085`. Use the literal LAN IP. No login, HTTPS or CORS; clients on the permitted LAN can control the speaker. Native apps should send JSON POSTs, no custom Origin needed. Browser apps must be same-origin.
 
 | Method | Path |
 | --- | --- |
@@ -145,6 +163,6 @@ This check still needs a Docker run. It does not validate DSM host networking, s
 
 ### Optional Music Assistant relay (gateway 1.5.0)
 
-Set MUSICFLOW_MA_ORIGIN to the exact same private HTTP origin as in HACS 1.1.0, including the stream port. Recreate the gateway with the existing named favorites volume. No HACS reinstall is needed. Leave this variable unset for direct playback. For relay testing use High quality, compressed and Continuous stream with ICY off. Restart playback from the Music Assistant queue after upgrading.
+Set MUSICFLOW_MA_ORIGIN to the exact same private HTTP origin as in HACS 1.1.0, including the stream port. Recreate the gateway with the existing `./data:/data` bind mount. No HACS reinstall is needed. Leave this variable unset for direct playback. For relay testing use High quality, compressed and Continuous stream with ICY off. Restart playback from the Music Assistant queue after upgrading.
 
 The gateway fetches matching streams from Music Assistant and serves the SJ9 a short-lived URL on the existing gateway port. No transcoding is performed. In /api/info check music_assistant_relay, then relay.source (music_assistant), received, sent and error. The byte counts include speaker probes and do not prove audible playback. The relay supports sequential playback, not arbitrary seeking or HLS.

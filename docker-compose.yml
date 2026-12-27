@@ -1,31 +1,27 @@
+# Before first start, create ./data for UID:GID 10001:10001 (see README.md).
+# Replace the example LAN addresses in your private copy.
 services:
   reflow:
-    build: .
-    image: reflow-local:1.4.0-local.1
-    container_name: reflow-local
+    image: ghcr.io/jaku00/reflow-sj9:1.6.4
+    container_name: reflow-sj9
     network_mode: host
     restart: unless-stopped
     read_only: true
     volumes:
-      - favorites:/data
+      - ./data:/data
     cap_drop:
       - ALL
     security_opt:
       - no-new-privileges:true
-    pids_limit: 64
     mem_limit: 128m
     environment:
       MUSICFLOW_HOST: "192.0.2.10"
-      MUSICFLOW_PORT: "8080"
+      MUSICFLOW_PORT: "8085"
       MUSICFLOW_SPEAKER: "192.0.2.29"
       MUSICFLOW_CLIENT_NETWORK: "192.0.2.0/24"
+      # MUSICFLOW_MA_ORIGIN: "http://192.0.2.15:8097"  # optional, match HACS settings
     logging:
       driver: json-file
       options:
         max-size: "5m"
         max-file: "2"
-
-volumes:
-  favorites:
-    name: reflow-sj9-favorites
-

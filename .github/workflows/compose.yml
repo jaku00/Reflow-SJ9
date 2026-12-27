@@ -1,0 +1,31 @@
+name: Validate live Compose templates
+on:
+  push:
+    paths:
+      - docker-compose.yml
+      - compose.gateway.yml
+      - .github/workflows/compose.yml
+  pull_request:
+    paths:
+      - docker-compose.yml
+      - compose.gateway.yml
+      - .github/workflows/compose.yml
+
+permissions:
+  contents: read
+
+jobs:
+  compose:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Verify the two live templates and data mount
+        run: |
+          cmp docker-compose.yml compose.gateway.yml
+          test "$(docker compose -f docker-compose.yml config --services)" = reflow
+          docker compose -f docker-compose.yml config --format json | jq -e '
+            .services.reflow | .read_only and .environment.MUSICFLOW_PORT == "8085"
+            and (.volumes | length == 1)
+            and .volumes[0].type == "bind" and .volumes[0].target == "/data"'

@@ -24,7 +24,7 @@ The service accepts unauthenticated control requests from the allowed LAN. It is
 
 ## Shared station data
 
-The gateway writes favorites.ini, its backup and temporary files under /data as UID 10001. Use an isolated directory. An offline one-shot helper runs as root with only CHOWN to assign the directory itself to 10001:10001. Never point it at a shared folder containing other data. The HTTP API allows every trusted LAN client to read, edit and delete these entries, including URL query strings. Use public stream URLs only. Backups contain the same information. Saving a station never changes the relay allowlist or sends a command to the speaker.
+The gateway writes favorites.ini, its backup and temporary files under /data as UID 10001. Use an isolated directory. Prepare the dedicated folder on the host as described in [the installation guide](README.md#single-container-setup). The Compose service runs as 10001:10001 without a privileged helper. Never point it at a shared folder containing other data. The HTTP API allows every trusted LAN client to read, edit and delete these entries, including URL query strings. Use public stream URLs only. Backups contain the same information. Saving a station never changes the relay allowlist or sends a command to the speaker.
 
 ## Optional Home Assistant integration
 

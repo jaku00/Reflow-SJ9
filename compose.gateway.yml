@@ -1,19 +1,7 @@
+# Before first start, create ./data for UID:GID 10001:10001 (see README.md).
+# Replace the example LAN addresses in your private copy.
 services:
-  prepare-data:
-    image: ghcr.io/jaku00/reflow-sj9:1.6.4
-    user: "0:0"
-    network_mode: none
-    read_only: true
-    cap_drop: [ALL]
-    cap_add: [CHOWN]
-    security_opt: ["no-new-privileges:true"]
-    volumes:
-      - ./data:/data
-    command: ["python", "-IS", "-c", "import os; os.chown('/data', 10001, 10001)"]
   reflow:
-    depends_on:
-      prepare-data:
-        condition: service_completed_successfully
     image: ghcr.io/jaku00/reflow-sj9:1.6.4
     container_name: reflow-sj9
     network_mode: host
@@ -31,7 +19,7 @@ services:
       MUSICFLOW_PORT: "8085"
       MUSICFLOW_SPEAKER: "192.0.2.29"
       MUSICFLOW_CLIENT_NETWORK: "192.0.2.0/24"
-      # MUSICFLOW_MA_ORIGIN: "http://192.168.1.15:8097"  # optional, match HACS settings
+      # MUSICFLOW_MA_ORIGIN: "http://192.0.2.15:8097"  # optional, match HACS settings
     logging:
       driver: json-file
       options:
