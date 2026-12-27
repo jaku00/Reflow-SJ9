@@ -121,53 +121,6 @@ class Curseur {
   }
 }
 
-/* ================================================================== panneau du bas
-   Suit le doigt, se ferme en le tirant avec élan, interruptible. */
-class Panneau {
-  constructor(el) {
-    this.el = el; this.corps = el.querySelector(".panneau-corps"); this.voile = el.querySelector(".panneau-voile"); this.y = 0;
-    el.querySelectorAll("[data-close]").forEach((b) => b.addEventListener("click", () => this.fermer()));
-    el.addEventListener("keydown", (e) => e.key === "Escape" && this.fermer());
-    for (const t of ["pointerdown", "pointermove", "pointerup", "pointercancel"]) this.corps.addEventListener(t, (e) => this[t](e));
-  }
-  placer(y) {
-    this.y = y;
-    this.corps.style.transform = `translateY(${y}px)`;
-    this.voile.style.opacity = Math.max(0, Math.min(1, 1 - y / this.h));
-  }
-  animer(to, v, fin) { this.anim && this.anim.stop(); this.anim = spring({ from: this.y, to, velocity: v, onUpdate: (y) => this.placer(y), onDone: fin }); }
-  ouvrir(focus) {
-    this.retour = document.activeElement;
-    this.el.hidden = false; this.h = this.corps.offsetHeight; this.placer(this.h);
-    this.animer(0, 0, () => focus && focus.focus());
-    document.body.style.overflow = "hidden";
-  }
-  fermer(v = 0) {
-    this.animer(this.h, v, () => {
-      this.el.hidden = true; document.body.style.overflow = "";
-      this.retour && this.retour.focus && this.retour.focus();
-    });
-  }
-  pointerdown(e) {
-    if (e.target.closest("input, button, select, a, .defile, .radio-favorites")) return;
-    this.anim && this.anim.stop();
-    this.corps.setPointerCapture(e.pointerId);
-    this.geste = { y0: this.y, p0: e.clientY, pts: [{ t: performance.now(), v: e.clientY }] };
-  }
-  pointermove(e) {
-    if (!this.geste) return;
-    const g = this.geste; g.pts.push({ t: performance.now(), v: e.clientY }); if (g.pts.length > 8) g.pts.shift();
-    const y = g.y0 + e.clientY - g.p0;
-    this.placer(y < 0 ? elastique(y, this.h) : y);
-  }
-  pointerup() {
-    if (!this.geste) return;
-    const v = vitesse(this.geste.pts); this.geste = null;
-    if (this.y + project(v) > this.h * 0.45) this.fermer(v); else this.animer(0, v);
-  }
-  pointercancel(e) { this.pointerup(e); }
-}
-
 /* ================================================================== API */
 async function api(path, body) {
   const res = await fetch("api/" + path, {
@@ -298,7 +251,8 @@ function render() {
     b.innerHTML = `<span class="ic"><svg class="ico-20"><use href="${icone(f)}"/></svg></span><span><b></b><small></small></span>`;
     b.querySelector("b").textContent = nomSource(f);
     b.querySelector("small").textContent = f === s.function ? "active" : "available";
-    b.onclick = () => { if (f !== s.function) cmd("function", f); };
+    if (f === 5) b.setAttribute("aria-controls", "radio-card");
+    b.onclick = () => selectSource(f, s.function);
     return b;
   }));
 
@@ -388,7 +342,21 @@ $("rename").addEventListener("change", () => {
   if (v && s && v !== s.name) cmd("rename", v);
 });
 
-const panneauUrl = new Panneau($("sheet-url"));
+const radioCard = $("radio-card");
+function setRadioVisible(visible) {
+  radioCard.hidden = !visible;
+  $("open-url").setAttribute("aria-expanded", String(visible));
+}
+function selectSource(source, current) {
+  if (source === 5) $("open-url").onclick();
+  else setRadioVisible(false);
+  if (source !== current) cmd("function", source);
+}
+$("close-radio").onclick = () => setRadioVisible(false);
+$("manual-radio").onclick = () => {
+  $("station-editor").hidden = false;
+  $("station-name").focus();
+};
 let relayInitialized = false;
 function describeRelay(info) {
   if (info?.version) $("gateway-version").textContent = "v" + info.version;
@@ -401,13 +369,16 @@ function describeRelay(info) {
 }
 $("relay-mode").onchange = () => describeRelay();
 $("open-url").onclick = async () => {
+  const opening = radioCard.hidden;
+  setRadioVisible(true);
+  radioCard.scrollIntoView({block: "nearest"});
+  if (!opening && relayInitialized) return;
   try {
     const info = await api("info");
     $("relay-option").hidden = !info.relay_enabled;
     if (!relayInitialized || !info.relay_enabled) $("relay-mode").checked = !!info.relay_enabled;
     relayInitialized = true;
     describeRelay(info);
-    panneauUrl.ouvrir();
     await loadStations();
   } catch (e) { bulle(e.message); }
 };
@@ -422,7 +393,6 @@ function validStream(value) {
 async function playStation(url) {
   if (!validStream(url)) { bulle("Enter a direct HTTP(S) stream URL"); return; }
   if (await cmd($("relay-mode").checked ? "play_relay" : "play_url", url)) {
-    panneauUrl.fermer();
     bulle("Playback command sent to speaker");
   }
 }
@@ -431,9 +401,8 @@ function stationForm(station = null) {
   $("station-name").value = station?.name || "";
   $("url").value = station?.url || "";
   $("save-station").textContent = editing ? "Save changes" : "Add favorite";
-  $("cancel-station").hidden = !editing;
+  $("station-editor").hidden = !station;
   if (station) {
-    panneauUrl.corps.scrollTop = 0;
     $("station-name").focus();
   }
 }
@@ -455,7 +424,6 @@ function showMatches() {
     const button = stationButton(label, () => {
       if (saved) return;
       if ((editing || $("url").value || $("station-name").value) && !confirm("Replace the current form? Saved favorites will stay unchanged.")) return;
-      $("discover").open = false;
       stationForm(row);
       $("station-status").textContent = row.allowed ? "Review the URL, then choose Add favorite." :
         "Relay requires adding " + row.host + " to MUSICFLOW_RELAY_HOSTS after you verify it.";
@@ -516,7 +484,7 @@ async function loadStations(action, data) {
     const stations = await api(action ? "favorites/" + action : "favorites", data);
     if (!Array.isArray(stations)) throw new Error("Cannot read shared favorites");
     renderStations(stations);
-    if (action !== "delete" || editing?.id === data.id) stationForm();
+    if (action && (action !== "delete" || editing?.id === data.id)) stationForm();
     status.textContent = action === "delete" ? "Favorite deleted." : action ? "Favorite saved." : "";
   } catch (e) {
     status.textContent = e.message;

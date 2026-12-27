@@ -195,20 +195,28 @@ table.infos tr:hover td { background: none; }
 /* enceinte hors ligne : réglages atténués, l'en-tête garde sa pastille rouge */
 .hors-ligne .carte, .hors-ligne .tuiles { opacity: .5; pointer-events: none; transition: opacity .3s var(--ease); }
 
-#discover { margin-bottom: 1rem; }
-#discover summary { cursor: pointer; font-weight: 600; padding: .6rem 0; }
-#discover .champ { min-width: 0; flex: 1; }
-#discover .champ:nth-child(2) { flex: 0 0 5.5rem; }
+#radio-card[hidden], #radio-card [hidden] { display: none; }
+#radio-card { scroll-margin-block: 1rem; min-width: 0; }
+#radio-card h2, #radio-card h3 { margin: 0; }
+#radio-card h3 { font-size: 15px; }
+#url-form, #station-editor, #discover { display: grid; gap: .75rem; min-width: 0; }
+#url-form { margin-top: 1rem; }
+#radio-card p { margin: 0; overflow-wrap: anywhere; }
+#radio-card p:empty, #search-results:empty { display: none; }
+#radio-card .champ { min-width: 0; }
+#radio-card .ligne { flex-wrap: wrap; gap: .5rem; }
+.radio-query { display: grid; gap: .6rem; grid-template-columns: minmax(0, 1fr) 7rem auto; }
 #search-country { text-transform: uppercase; }
+#station-editor { padding-block: .75rem; }
+@media (max-width: 620px) {
+  .radio-query { grid-template-columns: minmax(0, 1fr) 6rem; }
+  #search-radio { grid-column: 1 / -1; }
+}
 #search-results button { width: 100%; text-align: left; overflow-wrap: anywhere; white-space: normal; margin-bottom: .4rem; }
 .radio-favorites { max-height: 32vh; overflow-y: auto; }
 .radio-favorites .ligne { gap: .5rem; flex-wrap: wrap; padding: 5px 0; }
 .radio-favorites .ligne button { white-space: normal; }
-#sheet-url [hidden] { display: none; }
 #station-status:empty { display: none; }
 #browser-stations summary { cursor: pointer; }
 .radio-favorites .ligne button:first-child { flex: 1; text-align: left; overflow-wrap: anywhere; min-width: 0; }
 .radio-favorites { touch-action: pan-y; overscroll-behavior: contain; }
-
-#sheet-url .panneau-corps { max-height: 90dvh; overflow-y: auto; touch-action: pan-y; }
-#sheet-url .poignee, #sheet-url .panneau-tete { touch-action: none; }

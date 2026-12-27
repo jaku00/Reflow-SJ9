@@ -12,6 +12,10 @@ from .ma_streams import allowed_stream
 
 WINDOW = 1024 * 1024
 MAX_RANGE = 256 * 1024
+# A real-time player stops reading while its own buffer is full. Allow for that,
+# and keep the kernel send buffer small so writes resume in short steps.
+STALL_TIMEOUT = 45
+SEND_BUFFER = 128 * 1024
 FORMATS = {
     "audio/mpeg": ("audio/mpeg", ".mp3"),
     "audio/mp3": ("audio/mpeg", ".mp3"),
@@ -252,6 +256,9 @@ class Relay:
                       "Cache-Control: no-store\r\nConnection: close\r\n\r\n").encode())
         self.clients += 1
         try:
+            sock = writer.get_extra_info("socket")
+            if sock is not None:
+                sock.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, SEND_BUFFER)
             await asyncio.wait_for(writer.drain(), 5)
             while method == "GET" and not self.closed and (not end or pos < end):
                 offset = pos - (self.received - len(self.buffer))
@@ -266,7 +273,7 @@ class Relay:
                 count = min(16384, end-pos) if end else 16384
                 block = self.buffer[offset:offset+count]
                 writer.write(block)
-                await asyncio.wait_for(writer.drain(), 5)
+                await asyncio.wait_for(writer.drain(), STALL_TIMEOUT)
                 pos += len(block)
                 self.sent += len(block)
                 if self.ma and not end and pos > self.consumed:

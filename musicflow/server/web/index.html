@@ -98,7 +98,7 @@
         <span class="vol-valeur k" id="volval">0</span>
       </div>
       <div class="ligne">
-        <button type="button" class="bouton" id="open-url">Internet radio / favorites</button>
+        <button type="button" class="bouton" id="open-url" aria-controls="radio-card" aria-expanded="false">Internet radio / favorites</button>
         <button type="button" class="bouton" data-act="stop">Stop</button>
       </div>
     </section>
@@ -108,6 +108,49 @@
       <section>
         <h2>Source</h2>
         <div class="tuiles" id="functions" role="radiogroup" aria-label="Source"></div>
+      </section>
+
+      <section class="carte" id="radio-card" aria-labelledby="radio-title" hidden>
+        <div class="ligne">
+          <h2 id="radio-title">Internet radio</h2>
+          <button type="button" class="bouton" id="close-radio">Close</button>
+        </div>
+        <form id="url-form">
+      <div id="discover">
+        <h3>Find a station</h3>
+        <p class="discret petit">Search sends the name and optional country to Radio Browser. Review the stream before saving.</p>
+        <div class="radio-query">
+          <label class="champ"><input id="search-name" type="search" maxlength="80" placeholder="Station name" aria-label="Station name to find"></label>
+          <label class="champ"><input id="search-country" maxlength="2" placeholder="FI, EE..." aria-label="Country code (optional)"></label>
+          <button type="button" class="bouton" id="search-radio">Search</button>
+        </div>
+        <p class="petit" id="search-status" role="status"></p>
+        <div id="search-results" class="radio-favorites"></div>
+      </div>
+      <div class="ligne radio-options">
+      <label id="relay-option" hidden><input type="checkbox" id="relay-mode"> Relay audio through gateway</label>
+        <button type="button" id="manual-radio" class="bouton">Add by URL</button>
+      </div>
+      <p class="discret petit" id="relay-status">Direct mode requires the speaker to reach the station.</p>
+      <div id="station-editor" hidden>
+      <label class="champ"><input id="station-name" maxlength="80" placeholder="Station name (optional)" aria-label="Station name"></label>
+      <label class="champ"><input id="url" type="url" inputmode="url" placeholder="https://…/stream.mp3" autocomplete="off" enterkeyhint="go" aria-label="Audio URL"></label>
+      <button type="button" class="bouton plein" id="play-station">Play on speaker</button>
+      <p class="discret petit">Everyone with gateway access can see and edit saved URLs. Avoid private links and tokens.</p>
+      <div class="ligne">
+        <button type="button" class="bouton" id="save-station">Add favorite</button>
+        <button type="button" class="bouton" id="cancel-station">Cancel</button>
+      </div>
+      </div>
+      <div class="ligne"><h3>Shared favorites</h3><button type="button" class="bouton" id="refresh-stations">Refresh</button></div>
+      <p class="petit" id="station-status" role="status"></p>
+      <div id="radio-favorites" class="radio-favorites" aria-label="Radio favorites"></div>
+      <details id="browser-stations" hidden>
+        <summary>Previous favorites on this browser</summary>
+        <p class="discret petit">Choose a station to review its URL before adding it to shared favorites. The original stays in this browser.</p>
+        <div class="radio-favorites" id="browser-list"></div>
+      </details>
+        </form>
       </section>
 
       <!-- Son -->
@@ -156,49 +199,6 @@
   </div>
 
 </main>
-
-<!-- Panneaux -->
-<div class="panneau" id="sheet-url" role="dialog" aria-modal="true" aria-labelledby="sheet-url-title" hidden>
-  <div class="panneau-voile" data-close></div>
-  <div class="panneau-corps verre-fort">
-    <div class="poignee" aria-hidden="true"></div>
-    <div class="panneau-tete">
-      <h2 id="sheet-url-title">Internet radio</h2>
-      <button class="bouton" data-close>Close</button>
-    </div>
-    <form id="url-form" class="panneau-contenu">
-      <details id="discover">
-        <summary>Find a station</summary>
-        <p class="discret petit">Search sends the name and optional country to Radio Browser. Review the stream before saving.</p>
-        <div class="ligne">
-          <label class="champ"><input id="search-name" type="search" maxlength="80" placeholder="Station name" aria-label="Station name to find"></label>
-          <label class="champ"><input id="search-country" maxlength="2" placeholder="FI, EE..." aria-label="Country code (optional)"></label>
-          <button type="button" class="bouton" id="search-radio">Search</button>
-        </div>
-        <p class="petit" id="search-status" role="status"></p>
-        <div id="search-results" class="radio-favorites"></div>
-      </details>
-      <label class="champ"><input id="url" type="url" inputmode="url" placeholder="https://…/stream.mp3" autocomplete="off" enterkeyhint="go" aria-label="Audio URL"></label>
-      <label id="relay-option" hidden><input type="checkbox" id="relay-mode"> Relay audio through gateway</label>
-      <p class="discret petit" id="relay-status">Direct mode requires the speaker to reach the station.</p>
-      <button type="button" class="bouton plein" id="play-station">Play on speaker</button>
-      <label class="champ"><input id="station-name" maxlength="80" placeholder="Station name (optional)" aria-label="Station name"></label>
-      <p class="discret petit">Everyone with gateway access can see and edit saved URLs. Avoid private links and tokens.</p>
-      <div class="ligne">
-        <button type="button" class="bouton" id="save-station">Add favorite</button>
-        <button type="button" class="bouton" id="cancel-station" hidden>Cancel edit</button>
-      </div>
-      <div class="ligne"><h3>Shared favorites</h3><button type="button" class="bouton" id="refresh-stations">Refresh</button></div>
-      <p class="petit" id="station-status" role="status"></p>
-      <div id="radio-favorites" class="radio-favorites" aria-label="Radio favorites"></div>
-      <details id="browser-stations" hidden>
-        <summary>Previous favorites on this browser</summary>
-        <p class="discret petit">Choose a station to review its URL before adding it to shared favorites. The original stays in this browser.</p>
-        <div class="radio-favorites" id="browser-list"></div>
-      </details>
-    </form>
-  </div>
-</div>
 
 <div class="bulle-info verre-fort" id="hud" role="status" aria-live="polite"></div>
 

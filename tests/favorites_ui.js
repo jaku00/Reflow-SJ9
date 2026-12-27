@@ -5,7 +5,7 @@ const src = fs.readFileSync("musicflow/server/web/app.js", "utf8");
 const html = fs.readFileSync("musicflow/server/web/index.html", "utf8");
 function element() {
   return {children: [], append(...items) { this.children.push(...items); },
-    replaceChildren() { this.children = []; }, focus() {}};
+    replaceChildren() { this.children = []; }, focus() {}, setAttribute() {}, scrollIntoView() {}};
 }
 const fields = {};
 function $(id) {
@@ -26,12 +26,29 @@ async function api(path, body) {
   }
   return stored;
 }
+const commands = [];
 const context = { $, URL, api, document: {createElement: element},
-  Panneau: class { corps = {}; ouvrir() {} },
+  cmd: (action, value) => commands.push([action, value]),
   confirm: () => allow, localStorage: {getItem: () => JSON.stringify([old])} };
-vm.runInNewContext(src.slice(src.indexOf("const panneauUrl"), src.indexOf('$("scan").onclick')), context);
+vm.runInNewContext(src.slice(src.indexOf("const radioCard"), src.indexOf('$("scan").onclick')), context);
 async function test() {
+  $("radio-card").hidden = true;
+  context.selectSource(5, 5);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal($("radio-card").hidden, false);
+  assert(!html.includes('<details id="discover"'));
+  context.selectSource(0, 0);
+  assert.equal($("radio-card").hidden, true);
+  assert.equal(commands.length, 0);
+  context.selectSource(5, 0);
+  context.selectSource(0, 5);
+  assert.deepEqual(commands, [["function", 5], ["function", 0]]);
+  assert.equal($("radio-card").hidden, true);
   await $("open-url").onclick();
+  $("manual-radio").onclick();
+  assert.equal($("station-editor").hidden, false);
+  $("cancel-station").onclick();
+  assert.equal($("station-editor").hidden, true);
   assert.equal($("gateway-version").textContent, "vtest");
   const list = $("radio-favorites");
   assert.equal(list.children.length, 0);

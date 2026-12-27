@@ -10,6 +10,15 @@ from ..client import MusicFlowClient
 from ..discovery import discover
 
 _LOG = logging.getLogger(__name__)
+_BAD_REPLY = (KeyError, TypeError, ValueError, AttributeError)
+
+
+def _data(message, key="data"):
+    """Reject an empty reply so it can't overwrite the known state with defaults."""
+    data = message.get(key)
+    if not isinstance(data, dict):
+        raise TypeError(f"speaker reply without {key}")
+    return data
 
 
 def _target(spec: str):
@@ -69,19 +78,26 @@ class Speaker:
                     if n % 3 == 0:  # light polling: not everything is pushed
                         try:
                             await self._refresh_play()
-                            missed = 0
+                            answered = True
                         except asyncio.TimeoutError:
+                            answered = False
                             missed += 1
                             if missed >= 2:
                                 raise ConnectionError("Speaker stopped responding") from None
-                        except (KeyError, TypeError):
-                            continue
+                        except _BAD_REPLY as e:
+                            answered = True
+                            _LOG.debug("%s: invalid play info: %r", self.host, e)
+                        if answered:
+                            missed = 0
+                            self._set(online=True)  # POWER_OFF can leave the connection open
                     if n % 30 == 0:
                         await self._safe(self._refresh_info)
             except asyncio.CancelledError:
                 raise
             except (OSError, ConnectionError, asyncio.TimeoutError) as e:
                 _LOG.info("%s: %s", self.host, e)
+            except Exception:  # noqa: BLE001 - monitoring must survive anything the speaker sends
+                _LOG.exception("%s: unexpected error, reconnecting", self.host)
             finally:
                 if self.client:
                     await self.client.close()
@@ -92,7 +108,7 @@ class Speaker:
     async def _safe(self, fn):
         try:
             await fn()
-        except (asyncio.TimeoutError, KeyError, TypeError) as e:
+        except (asyncio.TimeoutError, *_BAD_REPLY) as e:
             _LOG.debug("%s refresh failed: %r", self.host, e)
 
     # ------------------------------------------------------------ state
@@ -108,8 +124,8 @@ class Speaker:
         await self._safe(self._refresh_eq)
 
     async def _refresh_info(self):
-        d = (await self.client.product_info()).get("data", {})
-        i = d.get("info", {})
+        d = _data(await self.client.product_info())
+        i = _data(d, "info")
         self._set(name=i.get("name") or self.state["name"], model=d.get("modelname", self.state["model"]),
                   firmware=i.get("bever", self.state["firmware"]),
                   volume=p.device_to_ui_volume(i.get("vol", 0)), muted=bool(i.get("mute")),
@@ -118,12 +134,12 @@ class Speaker:
                   network=p.NETWORK_TYPES.get(d.get("network"), self.state["network"]))
 
     async def _refresh_play(self):
-        d = (await self.client.play_info()).get("data", {})
+        d = _data(await self.client.play_info())
         self.play_uri = d.get("uri")
         self._set(play=_play(d))
 
     async def _refresh_eq(self):
-        self._set(eq=(await self.client.eq_info()).get("data", {}))
+        self._set(eq=_data(await self.client.eq_info()))
 
     def _on_message(self, m):
         self.last_seen = time.time()
@@ -137,10 +153,10 @@ class Speaker:
             self._set(muted=bool(d.get("mute")))
         elif msg in ("FUNC_INFO", "FUNC_INFO_REQ"):
             self._set(function=d.get("type", self.state["function"]))
-        elif msg in ("PLAY_INFO", "PLAY_INFO_REQ"):
+        elif msg in ("PLAY_INFO", "PLAY_INFO_REQ") and d:  # an empty reply is not a new state
             self.play_uri = d.get("uri")  # private, never include the session URL in API state
             self._set(play=_play(d))
-        elif msg in ("EQ_NOTI_CHG", "EQ_INFO_REQ"):
+        elif msg in ("EQ_NOTI_CHG", "EQ_INFO_REQ") and d:
             self._set(eq=d)
         elif msg == "LED_SET" and "stat" in d:
             self._set(led=bool(d["stat"]))
