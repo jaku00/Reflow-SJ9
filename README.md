@@ -6,7 +6,7 @@ Independent MIT-licensed fork of Reflow for one LG SJ9 soundbar.
 
 **Start with the [pull-only Synology check](compose.pull.yml).** Paste the entire file into Container Manager following [these instructions](SYNOLOGY-CHECK.md). The root docker-compose.yml file is for live deployment only. All 192.0.2.x addresses below are documentation examples. Replace them in a private deployment copy before live use.
 
-**Docker gateway 1.6.3** and [Home Assistant releases](https://github.com/jaku00/Reflow-SJ9/releases) use independent versions.
+**Docker gateway 1.6.4** and [Home Assistant releases](https://github.com/jaku00/Reflow-SJ9/releases) use independent versions.
 
 ### Find a radio station (gateway 1.6.0)
 
@@ -38,7 +38,7 @@ Use [compose.gateway.yml](compose.gateway.yml) in the existing DSM project. Repl
 
 Open **Online services**. **Relay audio through gateway** starts checked and applies to pasted URLs and favorites. Uncheck for direct playback. Relay mode does not change volume. Reopen the panel for a snapshot of transferred bytes and retries. The POST play_relay action accepts the same JSON as play_url. Stop ends the session and invalidates the URL.
 
-The relay passes audio through unchanged. AAC and AAC+ require speaker decoder support. Saving a favorite does not contact the station or bypass playback checks.
+The relay forwards audio without transcoding. Gateway 1.6.4 handles absent or zero ICY metadata intervals and strips interleaved metadata from positive intervals. It accepts identity, gzip and deflate HTTP bodies with bounded decompression. AAC and AAC+ require speaker decoder support. Saving a favorite does not contact the station or bypass playback checks.
 
 ### Shared favorites
 

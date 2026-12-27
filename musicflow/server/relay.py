@@ -6,8 +6,10 @@ import secrets
 import socket
 import ssl
 import time
+import zlib
 from urllib.parse import urljoin, urlsplit
 
+from .. import __version__
 from .ma_streams import allowed_stream
 
 WINDOW = 1024 * 1024
@@ -18,6 +20,10 @@ STALL_TIMEOUT = 45
 SEND_BUFFER = 128 * 1024
 FORMATS = {
     "audio/mpeg": ("audio/mpeg", ".mp3"),
+    "audio/x-mpeg": ("audio/mpeg", ".mp3"),
+    "audio/mpeg3": ("audio/mpeg", ".mp3"),
+    "audio/aac-adts": ("audio/aac", ".aac"),
+    "audio/x-aacp": ("audio/aacp", ".aac"),
     "audio/mp3": ("audio/mpeg", ".mp3"),
     "audio/x-mp3": ("audio/mpeg", ".mp3"),
     "audio/aac": ("audio/aac", ".aac"),
@@ -106,6 +112,72 @@ async def chunks(reader, chunked):
             raise StreamError("Invalid HTTP audio framing")
 
 
+async def decoded_body(reader, headers):
+    """Undo HTTP chunk framing and optional compression before counting ICY bytes."""
+    transfer = headers.get("transfer-encoding", "").lower()
+    if transfer not in ("", "identity", "chunked"):
+        raise StreamError("Unsupported HTTP transfer encoding")
+    coding = headers.get("content-encoding", "").lower()
+    if coding not in ("", "identity", "gzip", "x-gzip", "deflate"):
+        raise StreamError("Unsupported HTTP content compression")
+    decoder = None
+    if coding in ("gzip", "x-gzip", "deflate"):
+        decoder = zlib.decompressobj(15 if coding == "deflate" else 31)
+    # Bound expansion even for mislabeled or hostile responses.
+    budget = 65536
+    async for data in chunks(reader, transfer == "chunked"):
+        if decoder is None:
+            yield data
+            continue
+        budget = min(1048576, budget + 32 * len(data))
+        while data:
+            try:
+                block = decoder.decompress(data, 16384)
+            except zlib.error:
+                raise StreamError("Invalid compressed audio response") from None
+            budget -= len(block)
+            if budget < 0 or decoder.unused_data:
+                raise StreamError("Unexpected compressed audio response")
+            data = decoder.unconsumed_tail
+            if block:
+                yield block
+    if decoder and not decoder.eof:
+        raise StreamError("Truncated compressed audio response")
+
+
+async def audio_body(reader, headers):
+    """Discard ICY length bytes and metadata, independent of network read boundaries."""
+    raw = headers.get("icy-metaint", "0")
+    if not re.fullmatch(r"[0-9]{1,10}", raw):
+        raise StreamError("Invalid ICY metadata interval")
+    interval = remaining = int(raw)
+    skip = 0
+    async for block in decoded_body(reader, headers):
+        if not interval:
+            yield block
+            continue
+        audio = bytearray()
+        pos = 0
+        while pos < len(block):
+            if skip:
+                count = min(skip, len(block) - pos)
+                pos += count
+                skip -= count
+            elif remaining:
+                count = min(remaining, len(block) - pos)
+                audio.extend(block[pos:pos + count])
+                remaining -= count
+                pos += count
+            else:
+                skip = block[pos] * 16
+                pos += 1
+                remaining = interval
+        if audio:
+            yield bytes(audio)
+    if skip:
+        raise StreamError("Truncated ICY metadata block")
+
+
 async def source(url, hosts, ma=None):
     for _ in range(4):
         if ma:
@@ -120,8 +192,8 @@ async def source(url, hosts, ma=None):
         try:
             path = (u.path or "/") + ("?" + u.query if u.query else "")
             writer.write((f"GET {path} HTTP/1.1\r\nHost: {u.netloc}\r\n"
-                          "User-Agent: Reflow-SJ9/1.3\r\nAccept: audio/mpeg, audio/aac, audio/aacp, */*\r\n"
-                          "Icy-MetaData: 0\r\nConnection: close\r\n\r\n").encode("ascii"))
+                          f"User-Agent: Reflow-SJ9/{__version__}\r\nAccept: audio/mpeg, audio/aac, audio/aacp, */*\r\n"
+                          "Accept-Encoding: identity\r\nConnection: close\r\n\r\n").encode("ascii"))
             await writer.drain()
             head = await reader.readuntil(b"\r\n\r\n")
             lines = head[:-4].decode("latin1").split("\r\n")
@@ -145,10 +217,7 @@ async def source(url, hosts, ma=None):
                 fmt = ("audio/flac", ".flac") if "flac" in mime else ("audio/wav", ".wav")
             if not fmt:
                 raise StreamError("Use a direct MP3, AAC or AAC+ stream")
-            encoding = headers.get("transfer-encoding", "").lower()
-            if encoding not in ("", "chunked") or "icy-metaint" in headers or "content-encoding" in headers:
-                raise StreamError("Unsupported stream encoding")
-            async for data in chunks(reader, bool(encoding)):
+            async for data in audio_body(reader, headers):
                 yield fmt, data
             return
         finally:

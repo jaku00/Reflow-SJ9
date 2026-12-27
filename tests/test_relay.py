@@ -1,6 +1,8 @@
 """Loopback-only SJ9 probe sequence and outbound policy tests."""
 import asyncio
 import json
+import gzip
+import zlib
 import unittest
 from unittest.mock import AsyncMock, Mock, patch
 from urllib.parse import urlsplit
@@ -79,6 +81,37 @@ class RelayTests(unittest.IsolatedAsyncioTestCase):
                 await anext(relay.source("https://radio.example:8888/live", None))
             self.assertEqual(dial.await_args.kwargs["server_hostname"], "radio.example")
             self.assertTrue(dial.await_args.kwargs["ssl"].check_hostname)
+
+    async def test_icy_zero_with_speaker_probes(self):
+        async with asyncio.timeout(12):
+            await self.exercise("audio/mpeg\r\nicy-metaint: 0\r\nContent-Encoding: identity")
+
+    async def read_station(self, headers, body):
+        reader = asyncio.StreamReader()
+        reader.feed_data(b"ICY 200 OK\r\nContent-Type: audio/mpeg\r\n" + headers + b"\r\n" + body)
+        reader.feed_eof()
+        writer = Mock(drain=AsyncMock())
+        with patch.object(relay, "connect", return_value=(reader, writer)):
+            result = b"".join([data async for _, data in relay.source(URL, None)])
+            self.assertIn(b"Accept-Encoding: identity", writer.write.call_args.args[0])
+            return result
+
+    async def test_metadata_across_http_chunks(self):
+        # Split the audio, length byte, metadata and padding at every possible byte.
+        raw = b"abc\x02" + b"StreamTitle='Example';".ljust(32, b"\0") + b"def\0ghi\x01" + bytes(16) + b"jk"
+        framed = b"".join(b"1\r\n" + bytes([i]) + b"\r\n" for i in raw) + b"0\r\n\r\n"
+        for headers, body in [(b"", raw), (b"Transfer-Encoding: chunked\r\n", framed),
+                              (b"Content-Encoding: gzip\r\n", gzip.compress(raw)),
+                              (b"Content-Encoding: deflate\r\n", zlib.compress(raw))]:
+            self.assertEqual(await self.read_station(headers + b"Icy-MetaInt: 3\r\n", body), b"abcdefghijk")
+
+    async def test_invalid_framing(self):
+        for header, body in [(b"icy-metaint: -1", DATA), (b"icy-metaint: 3", b"abc\x01short"),
+                             (b"Content-Encoding: gzip", b"bad"),
+                             (b"Content-Encoding: gzip", gzip.compress(bytes(200000))),
+                             (b"Transfer-Encoding: unknown", DATA)]:
+            with self.assertRaises(relay.StreamError):
+                await self.read_station(header + b"\r\n", body)
 
     async def test_policy(self):
         for url in ("http://other.example/", "https://radio.example:80/",
