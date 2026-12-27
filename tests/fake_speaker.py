@@ -95,7 +95,7 @@ class FakeSpeaker:
                                          "protover": 3, "reg": True, "region": "EU", "modelnum": 0,
                                          "info": {"name": self.name, "vol": st["vol"], "mute": st["mute"],
                                                   "function": st["function"], "functionlist": [0, 1, 3],
-                                                  "eqlist": [0, 1, 2, 3], "ledset": st["led"]}})
+                                                  "eqlist": [0, 1, 2, 3, 15], "ledset": st["led"]}})
                 elif msg == "VOLUME_SETTING":
                     st["vol"] = d["vol"]
                     self._reply(w, msg)

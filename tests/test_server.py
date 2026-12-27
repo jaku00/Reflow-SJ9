@@ -94,6 +94,13 @@ class ServerTest(unittest.IsolatedAsyncioTestCase):
         code, _, _ = await http(18080, "GET", "/%2e%2e/%2e%2e/protocol.py")
         self.assertEqual(code, 404)
 
+    async def test_atmos_is_automatic(self):
+        presets = self.mgr.speakers[self.sid].state["eq_presets"]
+        self.assertIn(0, presets)
+        self.assertNotIn(15, presets)
+        code, _, _ = await http(18080, "POST", f"/api/speakers/{self.sid}/eq_preset", {"value": 15})
+        self.assertEqual(code, 400)
+
     async def test_restricted_api(self):
         path = f"/api/speakers/{self.sid}/play_url"
         code, _, _ = await http(18080, "POST", "/api/settings", {"airplay": {"enabled": True}})

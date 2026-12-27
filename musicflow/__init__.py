@@ -5,4 +5,4 @@ from .discovery import discover
 from .protocol import DiscoveredSpeaker, EqType, Function, PlayCtrl, Repeat
 
 __all__ = ["MusicFlowClient", "discover", "DiscoveredSpeaker", "EqType", "Function", "PlayCtrl", "Repeat"]
-__version__ = "1.5.0"
+__version__ = "1.5.1"

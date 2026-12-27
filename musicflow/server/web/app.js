@@ -304,12 +304,15 @@ function render() {
 
   // son
   const eq = s.eq || {};
+  const atmos = eq.currenteq === 15;
+  $("atmos-status").hidden = !atmos;
   $("presets").replaceChildren(...(s.eq_presets || []).map((e) => {
     const b = document.createElement("button");
     b.className = "puce";
     b.setAttribute("role", "radio");
     b.setAttribute("aria-checked", e === eq.currenteq);
     b.textContent = meta.eq_presets[e] || "EQ " + e;
+    b.disabled = atmos;
     b.onclick = () => cmd("eq_preset", e);
     return b;
   }));

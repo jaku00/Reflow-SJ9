@@ -40,6 +40,8 @@ def validate_command(action, value):
         if type(value) is not bool:
             raise ValueError("Expected boolean")
     elif action in ("function", "eq_preset"):
+        if action == "eq_preset" and value == p.ATMOS_EQ:
+            raise ValueError("Dolby Atmos is selected automatically by the SJ9")
         allowed = FUNCTION_LABELS if action == "function" else p.EQ_PRESETS
         if type(value) is not int or value not in allowed:
             raise ValueError("Unknown input or EQ preset")

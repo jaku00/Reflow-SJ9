@@ -6,7 +6,9 @@ Independent MIT-licensed fork of Reflow for one LG SJ9 soundbar.
 
 **Start with the [pull-only Synology check](compose.pull.yml).** Paste the entire file into Container Manager following [these instructions](SYNOLOGY-CHECK.md). The root docker-compose.yml file is for live deployment only. All 192.0.2.x addresses below are documentation examples. Replace them in a private deployment copy before live use.
 
-**Docker gateway 1.5.0** and [Home Assistant releases](https://github.com/jaku00/Reflow-SJ9/releases) use independent versions.
+**Docker gateway 1.5.1** and [Home Assistant releases](https://github.com/jaku00/Reflow-SJ9/releases) use independent versions.
+
+Gateway 1.5.1 shows Dolby Atmos as an automatic status when the SJ9 reports it. Manual sound presets are disabled in the web interface while Atmos is active.
 
 For Synology use the exact gateway tag in [compose.gateway.yml](compose.gateway.yml). Keep the existing favorites volume when upgrading. See [release instructions](RELEASING.md).
 **Origin:** [Reflow](https://github.com/jean-pgt/reflow), MIT license; uploaded source archive commit identifier `f82f3e16a05fef064a319774f5380eecf2087e4c`.

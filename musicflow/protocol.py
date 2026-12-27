@@ -79,6 +79,8 @@ class PlayState(IntEnum):
     ERROR = 5
 
 
+# SJ9 selects Dolby Atmos automatically from the input signal (manual p. 44).
+ATMOS_EQ = 15
 EQ_PRESETS = {0: "Standard", 1: "Bass", 2: "Flat", 3: "Boost", 4: "Treble/Bass", 5: "User EQ", 6: "Music",
               7: "Cinema", 8: "Night", 9: "News", 10: "Voice", 11: "AI Sound", 12: "ASC", 13: "Movie",
               14: "Bass Blast", 15: "Dolby Atmos"}  # playback/a/a.java#b()

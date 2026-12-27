@@ -33,7 +33,7 @@ class Speaker:
             "volume": p.device_to_ui_volume(info.volume) if info else 0, "muted": info.muted if info else False,
             "function": info.function if info else 0,
             "functions": sorted(info.function_list) if info else [],
-            "eq_presets": sorted(info.eq_list) if info else [],
+            "eq_presets": sorted(code for code in info.eq_list if code != p.ATMOS_EQ) if info else [],
             "eq": {}, "led": info.led if info else True, "play": {}, "sleep": 0,
             "network": p.NETWORK_TYPES.get(info.network, "") if info else "",
         }
@@ -104,7 +104,7 @@ class Speaker:
                   firmware=i.get("bever", self.state["firmware"]),
                   volume=p.device_to_ui_volume(i.get("vol", 0)), muted=bool(i.get("mute")),
                   function=i.get("function", 0), functions=i.get("functionlist", self.state["functions"]),
-                  eq_presets=i.get("eqlist", self.state["eq_presets"]), led=bool(i.get("ledset", True)),
+                  eq_presets=[code for code in i.get("eqlist", self.state["eq_presets"]) if code != p.ATMOS_EQ], led=bool(i.get("ledset", True)),
                   network=p.NETWORK_TYPES.get(d.get("network"), self.state["network"]))
 
     async def _refresh_play(self):
