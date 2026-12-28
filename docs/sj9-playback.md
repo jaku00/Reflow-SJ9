@@ -51,6 +51,20 @@ This does not restart direct URLs or Music Assistant sessions. An abrupt
 power cut without notification can look like a network outage.
 Repeat the Ethernet test on the updated gateway before closing issue #2.
 
+## Playback diagnostics (simulated, pending device validation)
+
+Issue #5 adds connecting, buffering, transferring, stopped and failed relay
+states. They were tested with loopback stations and a mock speaker only.
+Check on the SJ9, with a listener confirming sound separately:
+
+1. Play a relay station. The status passes through buffering to audio transfer
+   and stays there without flickering, including a low bitrate AAC+ stream.
+2. Pause for ten seconds, resume, then stop. Compare each status with the sound.
+3. Play an address that returns 404 and an OGG stream. Each error stays
+   visible, then clears after a working station starts.
+4. Select another input on the remote right after starting a station. Within
+   about 45 seconds the status reports that no audio was requested.
+
 ## Android client path
 
 Use the configured LAN gateway on port 8085. Read GET /api/speakers,

@@ -8,6 +8,8 @@ svg { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; s
 button { font: inherit; color: inherit; }
 code { font-size: 12.5px; }
 .petit { font-size: 12.5px; margin: 0; }
+.diagnostic { text-align: center; overflow-wrap: anywhere; }
+.erreur { color: var(--ko); }
 
 /* ---------------------------------------------------------------- barre du haut */
 .barre-haut { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 7px 8px 7px 14px;

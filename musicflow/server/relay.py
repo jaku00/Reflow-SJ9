@@ -34,7 +34,70 @@ FORMATS = {
 
 
 class StreamError(Exception):
-    pass
+    """Message shown to users. Never put a URL, host, address or upstream text in it."""
+
+    def __init__(self, message, code="response"):
+        super().__init__(message)
+        self.code = code
+
+
+PLAYLISTS = {"audio/x-mpegurl", "audio/mpegurl", "application/x-mpegurl", "application/vnd.apple.mpegurl",
+             "audio/x-scpls", "application/pls+xml", "video/x-ms-asf", "application/xspf+xml"}
+NEVER_REQUESTED = ("The speaker accepted the command but never requested audio. Check that it is on the "
+                   "network input and can reach the gateway, then start the station again.")
+
+
+def http_error(code, ma=False):
+    who = "Music Assistant" if ma else "The station"
+    if code in (401, 403, 407, 451):
+        hint = "Access was refused. The stream may need a login or be limited to some countries. Try another stream."
+    elif code in (404, 410):
+        hint = "There is no stream at this address. Check for an updated stream URL."
+    elif code == 429 or code >= 500:
+        hint = "The server is busy or has a problem. Try again later."
+    else:
+        hint = "No stream was received. Check the stream URL."
+    return StreamError(f"{who} returned HTTP {code}. {hint}", "http")
+
+
+def format_error(mime, ma=False):
+    if mime in PLAYLISTS:
+        text = "This address is a playlist. Use the direct MP3, AAC or AAC+ stream URL from inside it."
+    elif mime in ("text/html", "application/xhtml+xml"):
+        text = "This address is a web page. Use a direct MP3, AAC or AAC+ stream URL."
+    elif ma:
+        text = "Unsupported audio format. Choose MP3, AAC, FLAC or WAV output in Music Assistant."
+    else:
+        text = "Unsupported audio format. Use a direct MP3, AAC or AAC+ stream."
+    return StreamError(text, "format")
+
+
+def describe(exc, ma=False, started=False):
+    """Turn a network failure into (message, code) without quoting the exception."""
+    who = "Music Assistant" if ma else "The station"
+    if isinstance(exc, StreamError):
+        return str(exc), exc.code
+    if isinstance(exc, socket.gaierror):
+        return ("The station name could not be resolved to an IPv4 address. Check the URL spelling "
+                "and the gateway DNS settings."), "dns"
+    if isinstance(exc, ssl.SSLCertVerificationError):
+        return ("The station security certificate could not be verified. Check the gateway date and time, "
+                "or try another stream."), "tls"
+    if isinstance(exc, ssl.SSLError):
+        return ("A secure connection to the station failed. Check that the URL and port support HTTPS, "
+                "or try another stream."), "tls"
+    if started:
+        if isinstance(exc, TimeoutError):
+            return f"{who} stopped sending audio. Try again or choose another stream.", "timeout"
+        return f"{who} closed the audio connection. Try again or choose another stream.", "connection"
+    if isinstance(exc, TimeoutError):
+        return f"{who} did not respond in time. Try again later or choose another stream.", "timeout"
+    if isinstance(exc, (EOFError, StopAsyncIteration)):
+        return f"{who} closed the connection before sending audio. Try again or choose another stream.", "connection"
+    if isinstance(exc, OSError):
+        target = "Music Assistant" if ma else "the station"
+        return f"Could not connect to {target}. Check the address and port, or try again later.", "connection"
+    return f"{who} sent an invalid response. Check the stream URL or try another stream.", "response"
 
 
 # Common Icecast/Shoutcast listener ports. Never turn this into an arbitrary TCP proxy.
@@ -52,25 +115,26 @@ def public(ip):
 def destination(url, hosts=None):
     if (not isinstance(url, str) or len(url) > 4096 or not url.isascii() or "\\" in url
             or "#" in url or any(ord(c) <= 32 or ord(c) == 127 for c in url)):
-        raise StreamError("Invalid relay URL")
+        raise StreamError("Invalid stream URL. Use a direct http:// or https:// address.", "destination")
     try:
         u = urlsplit(url)
         default = {"http": 80, "https": 443}.get(u.scheme)
         port = default if u.port is None else u.port
         host = u.hostname
         if not default or not host or u.username is not None or u.netloc.endswith(":"):
-            raise StreamError("Use HTTP or HTTPS without credentials")
+            raise StreamError("Use an HTTP or HTTPS stream URL without a username or password.", "destination")
         if not DOMAIN.fullmatch(host):
             if not public(ipaddress.IPv4Address(host)):
-                raise StreamError("Private and special-use radio addresses are blocked")
+                raise StreamError("Private and special-use addresses are blocked. Use a public station URL.", "destination")
         elif host.endswith((".local", ".lan", ".internal", ".localhost", ".home.arpa")):
-            raise StreamError("Use a public radio hostname")
+            raise StreamError("Local network names are blocked. Use a public station URL.", "destination")
         if hosts is not None and host not in hosts:
-            raise StreamError("Station blocked by the configured host list")
+            raise StreamError("This station is not in the gateway's allowed host list (MUSICFLOW_RELAY_HOSTS).",
+                              "destination")
         if port != default and (hosts is not None or port not in RADIO_PORTS):
-            raise StreamError("Unsupported radio port")
+            raise StreamError("The relay does not allow this port. Use a station URL on a standard radio port.", "destination")
     except ValueError:
-        raise StreamError("Invalid station address") from None
+        raise StreamError("Invalid station address. Check the stream URL.", "destination") from None
     return u, port
 
 
@@ -80,7 +144,8 @@ async def connect(host, port, *, secure=None):
         host, port, family=socket.AF_INET, type=socket.SOCK_STREAM)
     addresses = [ipaddress.IPv4Address(item[4][0]) for item in results]
     if not addresses or any(not public(ip) for ip in addresses):
-        raise StreamError("Station must resolve to public IPv4 addresses")
+        raise StreamError("The station name must resolve to public IPv4 addresses. "
+                          "Check the URL and the gateway DNS settings.", "destination")
     if secure is None:
         secure = port == 443
     tls = {"ssl": ssl.create_default_context(), "server_hostname": host} if secure else {}
@@ -182,7 +247,7 @@ async def source(url, hosts, ma=None):
     for _ in range(4):
         if ma:
             if not allowed_stream(ma, url):
-                raise StreamError("Invalid Music Assistant destination")
+                raise StreamError("Invalid Music Assistant destination", "destination")
             u = urlsplit(url)
             port = u.port
             reader, writer = await asyncio.open_connection(u.hostname, port, limit=16384)
@@ -204,25 +269,28 @@ async def source(url, hosts, ma=None):
                 headers[key.lower()] = val.strip()
             if code in (301, 302, 303, 307, 308) and headers.get("location"):
                 if ma:
-                    raise StreamError("Music Assistant redirects are disabled")
+                    raise StreamError("Music Assistant redirects are disabled", "destination")
                 url = urljoin(url, headers["location"])
                 if u.scheme == "https" and urlsplit(url).scheme != "https":
-                    raise StreamError("Refused insecure redirect")
+                    raise StreamError("The station sent an insecure redirect from HTTPS to HTTP, which is blocked. "
+                                      "Try another stream.", "destination")
                 continue
             if code != 200:
-                raise StreamError(f"Station returned HTTP {code}")
+                if not 100 <= code <= 599:
+                    raise ValueError
+                raise http_error(code, bool(ma))
             mime = headers.get("content-type", "").split(";")[0].strip().lower()
             fmt = FORMATS.get(mime)
             if ma and mime in ("audio/flac", "audio/x-flac", "audio/wav", "audio/x-wav"):
                 fmt = ("audio/flac", ".flac") if "flac" in mime else ("audio/wav", ".wav")
             if not fmt:
-                raise StreamError("Use a direct MP3, AAC or AAC+ stream")
+                raise format_error(mime, bool(ma))
             async for data in audio_body(reader, headers):
                 yield fmt, data
             return
         finally:
             writer.close()
-    raise StreamError("Too many redirects")
+    raise StreamError("The station redirects too many times. Check for an updated stream URL.", "http")
 
 
 class Relay:
@@ -239,7 +307,9 @@ class Relay:
         self.last = time.monotonic()
         self.changed = asyncio.Event()
         self.ready = asyncio.Event()
-        self.error = None
+        self.error = self.error_code = None
+        self.sent_at = None
+        self.paused = False
         self.closed = False
         self.task = asyncio.create_task(self.run(url, hosts))
 
@@ -250,8 +320,23 @@ class Relay:
         self.progress.set()
         self.task.cancel()
 
+    def fail(self, message, code):
+        self.error, self.error_code = message, code
+
+    @property
+    def state(self):
+        """Describe what the gateway observed. Sent bytes never prove audible sound."""
+        if self.closed:
+            return "failed" if self.error else "stopped"
+        if self.error or not self.ready.is_set():
+            return "connecting"
+        # An open player may pause reads while its own buffer drains. Probes close at once.
+        if self.sent_at is not None and time.monotonic() - self.sent_at < (STALL_TIMEOUT if self.clients else 5):
+            return "transferring"
+        return "buffering"
+
     def info(self):
-        return dict(active=not self.closed, source="music_assistant" if self.ma else "station", mime=self.mime, received=self.received, sent=self.sent,
+        return dict(active=not self.closed, state=self.state, error_code=self.error_code, source="music_assistant" if self.ma else "station", mime=self.mime, received=self.received, sent=self.sent,
                     clients=self.clients, retries=self.retries, start_retries=self.start_retries, error=self.error)
 
     async def run(self, url, hosts):
@@ -260,6 +345,7 @@ class Relay:
             while True:
                 stream = source(url, hosts, self.ma) if self.ma else source(url, hosts)
                 started = time.monotonic()
+                got = False
                 try:
                     while True:
                         (mime, suffix), data = await asyncio.wait_for(anext(stream), 15)
@@ -267,8 +353,11 @@ class Relay:
                             self.mime = mime
                             self.path = "/relay/" + secrets.token_hex(24) + suffix
                         elif self.mime != mime:
-                            raise StreamError("Station changed format. Restart playback.")
+                            raise StreamError("The station changed format. Restart playback.", "format")
+                        got = True
                         if not self.clients and time.monotonic() - self.last > 45:
+                            if not self.sent and not self.paused:
+                                self.fail(NEVER_REQUESTED, "speaker")
                             return
                         # MA may deliver an entire track faster than real time.
                         # Retain the beginning through probes, then pace reads by
@@ -276,22 +365,26 @@ class Relay:
                         if self.ma:
                             while self.received + len(data) - self.consumed > WINDOW // 2:
                                 self.progress.clear()
-                                await asyncio.wait_for(self.progress.wait(), 45)
+                                try:
+                                    await asyncio.wait_for(self.progress.wait(), 45)
+                                except TimeoutError:
+                                    self.unread()
+                                    return
                         self.received += len(data)
                         self.buffer.extend(data)
                         if len(self.buffer) > WINDOW:
                             del self.buffer[:-WINDOW]
                         self.changed.set()
-                        self.error = None
+                        self.error = self.error_code = None
                         if self.received >= 2048:
                             self.ready.set()
                 except StreamError as exc:
-                    self.error = str(exc)
+                    self.fail(*describe(exc))
                     return
-                except StopAsyncIteration:
+                except StopAsyncIteration as exc:
                     if self.ma:
                         if not self.received:
-                            self.error = "Empty Music Assistant stream"
+                            self.fail(*describe(exc, True))
                             return
                         self.eof = True
                         self.ready.set()
@@ -301,12 +394,12 @@ class Relay:
                             try:
                                 await asyncio.wait_for(self.progress.wait(), 45)
                             except TimeoutError:
-                                self.error = "Speaker did not finish reading the stream"
+                                self.unread()
                                 return
                         return
-                    self.error = "Stream disconnected or timed out" if self.ma else "Station disconnected or timed out"
-                except (OSError, asyncio.IncompleteReadError, TimeoutError):
-                    self.error = "Stream disconnected or timed out" if self.ma else "Station disconnected or timed out"
+                    self.fail(*describe(exc, started=got))
+                except (OSError, asyncio.IncompleteReadError) as exc:  # includes DNS, TLS and timeouts
+                    self.fail(*describe(exc, bool(self.ma), got))
                 finally:
                     await stream.aclose()
                 if time.monotonic() - started > 60:
@@ -316,12 +409,20 @@ class Relay:
                 failures += 1
                 self.retries += 1
                 await asyncio.sleep(failures)
-        except Exception:
-            self.error = "Invalid station response"
+        except Exception as exc:
+            self.fail(*describe(exc, bool(self.ma)))
         finally:
             self.closed = True
             self.ready.set()
             self.changed.set()
+
+    def unread(self):
+        if self.paused:
+            return
+        if self.sent:
+            self.fail("The speaker stopped reading the stream. Start playback again.", "speaker")
+        else:
+            self.fail(NEVER_REQUESTED, "speaker")
 
     async def serve(self, writer, method, header):
         # SJ9 probes bounded byte ranges before opening the continuous GET.
@@ -368,6 +469,7 @@ class Relay:
                 await asyncio.wait_for(writer.drain(), STALL_TIMEOUT)
                 pos += len(block)
                 self.sent += len(block)
+                self.sent_at = time.monotonic()
                 if self.ma and not end and pos > self.consumed:
                     self.consumed = pos
                     self.progress.set()

@@ -11,7 +11,7 @@ from urllib.parse import unquote, urlsplit
 from .. import __version__, protocol as p
 from . import directory, favorites
 from .ma_streams import allowed_stream, valid_origin
-from .relay import Relay, StreamError, destination
+from .relay import NEVER_REQUESTED, Relay, StreamError, destination
 
 _LOG = logging.getLogger(__name__)
 WEB_ROOT = Path(__file__).parent / "web"
@@ -50,10 +50,13 @@ def validate_command(action, value):
     elif action in ("play_url", "play_relay"):
         if not isinstance(value, str) or not 1 <= len(value) <= 4096 or any(c.isspace() or ord(c) < 32 for c in value):
             raise ValueError("Invalid stream URL")
-        url = urlsplit(value)
+        try:
+            url = urlsplit(value)
+            _ = url.port  # validates malformed port
+        except ValueError:  # the standard library quotes part of the URL here
+            raise ValueError("Invalid stream URL") from None
         if url.scheme not in ("http", "https") or not url.hostname or url.username is not None or url.password is not None:
             raise ValueError("Use a direct HTTP(S) audio URL without embedded credentials")
-        _ = url.port  # validates malformed port
     elif action in ("volume_up", "volume_down", "play", "pause", "stop", "next", "previous", "refresh"):
         if value is not None:
             raise ValueError("This action takes no value")
@@ -198,7 +201,7 @@ class HttpServer:
                     or (spk.play_uri and spk.play_uri != url)):
                 return
             if attempt:
-                relay.error = "SJ9 still buffering without audio requests after one retry"
+                relay.error, relay.error_code = NEVER_REQUESTED, "speaker"
                 relay.close()
                 return
             relay.start_retries += 1
@@ -206,7 +209,8 @@ class HttpServer:
                 await asyncio.wait_for(spk.command("play_url", url), 4)
             except OSError:
                 if relay is self.relay and not relay.closed:
-                    relay.error = "SJ9 unreachable during playback retry"
+                    relay.error = "The speaker went offline before requesting audio. Check its power and network."
+                    relay.error_code = "speaker"
                     relay.close()
                 return
 
@@ -216,7 +220,7 @@ class HttpServer:
         ma = None
         if action == "play_url" and self.ma_origin and urlsplit(value).netloc == urlsplit(self.ma_origin).netloc:
             if not allowed_stream(self.ma_origin, value):
-                raise StreamError("Unsupported Music Assistant stream path or format")
+                raise StreamError("Unsupported Music Assistant stream path or format", "destination")
             ma = self.ma_origin
             action = "play_relay"
         if action == "play_relay":
@@ -230,6 +234,8 @@ class HttpServer:
         if (replace or action == "pause") and self._watch:
             self._watch.cancel()
             self._watch = None
+        if self.relay and action in ("play", "pause"):
+            self.relay.paused = action == "pause"
         if replace:
             if self.relay:
                 self.relay.close()
@@ -240,7 +246,7 @@ class HttpServer:
         try:
             await asyncio.wait_for(relay.ready.wait(), 16)
             if relay.closed or relay is not self.relay:
-                raise StreamError(relay.error or "Relay stopped")
+                raise StreamError(relay.error or "Playback was stopped or replaced", relay.error_code or "stopped")
             url = f"http://{self.host}:{self.port}{relay.path}"
             client = spk.client
             await spk.command("play_url", url)
@@ -249,8 +255,12 @@ class HttpServer:
                     spk.station = (relay, url)
                 self._watch = asyncio.create_task(self._watch_start(spk, relay, url, client))
         except asyncio.TimeoutError:
+            if relay.ready.is_set():
+                relay.fail("The speaker did not accept the playback command. Check its power and network.", "speaker")
+            else:
+                relay.fail("The station sent too little audio to start. Try again or choose another stream.", "timeout")
             relay.close()
-            raise StreamError("Relay timed out") from None
+            raise StreamError(relay.error, relay.error_code) from None
         except BaseException:
             relay.close()
             raise
@@ -315,7 +325,7 @@ class HttpServer:
             return await self._send(writer, 200, {"name": "Reflow Local", "version": __version__,
                 "music_assistant_relay": bool(self.ma_origin),
                 "airplay": False, "relay_enabled": self.relay_hosts is None or bool(self.relay_hosts),
-                "relay": self.relay.info() if self.relay else {"active": False}})
+                "relay": self.relay.info() if self.relay else {"active": False, "state": "stopped"}})
         if path == "/api/speakers" and method == "GET":
             return await self._send(writer, 200, [s.state for s in m.speakers.values()])
         if path == "/api/meta" and method == "GET":
@@ -340,7 +350,7 @@ class HttpServer:
                 value = validate_command(parts[4], payload.get("value"))
                 await asyncio.wait_for(self._command(spk, parts[4], value), 20)
             except StreamError as e:
-                return await self._send(writer, 502, {"error": str(e)})
+                return await self._send(writer, 502, {"error": str(e), "code": e.code})
             except (ValueError, TypeError, AttributeError) as e:
                 return await self._send(writer, 400, {"error": str(e)})
             except (ConnectionError, OSError, asyncio.TimeoutError):

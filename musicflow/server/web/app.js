@@ -129,19 +129,92 @@ async function api(path, body) {
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || res.statusText);
+  if (!res.ok) throw Object.assign(new Error(data.error || res.statusText), { status: res.status });
   return data;
 }
 async function cmd(action, value) {
   if (!current) { bulle("No speaker selected"); return false; }
+  const lecture = action === "play_relay" || action === "play_url";
+  if (lecture) playbackStarted();
   try {
     const state = await api(`speakers/${encodeURIComponent(current)}/${action}`, { value });
     if (state && state.id) update(state);
+    if (lecture || action === "stop" || action === "function") playbackSettled();
     return true;
   } catch (e) {
-    bulle(/unreachable|offline/.test(e.message) ? "Speaker offline" : "Error: " + e.message);
+    const texte = e.status === 503 ? "Speaker offline" : e.message;
+    bulle(e.status === 503 ? texte : "Error: " + texte);
+    if (lecture) playbackSettled(e.status === 503 ? "The speaker is offline or unreachable. Check its power and network." : texte);
     return false;
   }
+}
+
+/* ================================================================== playback diagnostics
+   Only report what the gateway or the speaker observed. Sent bytes never prove audible sound. */
+let relayInfo = null;      // last relay entry from /api/info
+let relayWasActive = null; // detects a session started by any client
+let commandError = "";     // last rejected playback command from this page
+let pollId = 0;            // drops replies older than the latest command
+function diagnose(relay, s, rejected) {
+  const r = relay || {}, play = s?.online ? s.play?.state : "offline";
+  const failed = r.state === "failed";
+  let text = "", error = rejected || (failed || r.state === "connecting" ? r.error : "") || "";
+  if (r.state === "connecting") {
+    text = r.error ? "Connecting · retrying the stream" : "Connecting to the stream…";
+  } else if (play === "offline") {
+    text = "";
+  } else if (play === "error" && s.function === 0) {
+    text = "Failed";
+    error = error || "The speaker reported a playback error. Start the station again or try an MP3 stream.";
+  } else if (r.active) {
+    const idle = r.state === "buffering" && r.sent > 0;
+    text = r.state === "transferring" ? "Audio transfer · the gateway is sending data. This does not confirm audible sound."
+      : idle && play === "paused" ? "Paused"
+      : idle && play === "stopped" ? "Stopped"
+      : idle ? "Buffering · the speaker is not reading audio right now"
+      : "Buffering · waiting for the speaker to request audio";
+  } else if (failed || rejected) {
+    text = "Failed";
+  } else if (s.function === 0) {
+    text = { playing: "The speaker reports playing. The gateway cannot observe audio transfer for this source.",
+      buffering: "Buffering · reported by the speaker", reconnecting: "Connecting to the speaker…",
+      stopped: "Stopped" }[play] || "";
+  }
+  return { text, error };
+}
+function renderDiagnosis() {
+  const { text, error } = diagnose(relayInfo, speakers.get(current), commandError);
+  for (const [id, value] of [["transfer-status", text], ["playback-error", error]]) {
+    const el = $(id);
+    if (el.textContent !== value) el.textContent = value; // live regions: announce changes only
+    el.hidden = !value;
+  }
+}
+function playbackStarted() {
+  pollId++;
+  commandError = "";
+  relayWasActive = null;
+  relayInfo = { active: true, state: "connecting" };
+  renderDiagnosis();
+}
+function playbackSettled(error = "") {
+  commandError = error;
+  relayWasActive = null;
+  if (error) relayInfo = null; // otherwise keep the pending state until the next reply
+  renderDiagnosis();
+  return pollRelay();
+}
+async function pollRelay() {
+  const id = ++pollId;
+  try {
+    const info = await api("info");
+    if (id !== pollId) return;
+    relayInfo = info.relay;
+    if (relayInfo.active && relayWasActive === false) commandError = "";
+    relayWasActive = !!relayInfo.active;
+    renderDiagnosis();
+    if (!$("radio-card").hidden) describeRelay(info);
+  } catch (e) { /* the event stream reports a lost gateway */ }
 }
 function limite(fn, ms = 150) {
   let last = 0, timer = null, attente;
@@ -240,6 +313,8 @@ function render() {
   $("art-glyph").setAttribute("href", icone(s.function));
   $("pp-glyph").setAttribute("href", joue ? "#i-pause" : "#i-play");
   $("playpause").setAttribute("aria-label", joue ? "Pause" : "Play");
+
+  renderDiagnosis();
 
   // volume
   curseurs.volume.set(s.volume);
@@ -553,4 +628,6 @@ api("info").then(info => { $("gateway-version").textContent = "v" + info.version
   try { (await api("speakers")).forEach(update); } catch (e) { /* */ }
   render();
   connecter();
+  pollRelay();
+  setInterval(() => { if (!document.hidden) pollRelay(); }, 3000);
 })();
