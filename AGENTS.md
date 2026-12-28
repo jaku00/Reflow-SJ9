@@ -19,6 +19,8 @@ Any coding agent can follow [the contribution workflow](CONTRIBUTING.md) without
 
 Track issues and specifications in GitHub Issues for `jaku00/Reflow-SJ9`. See [issue tracker](docs/agents/issue-tracker.md).
 
+When work reveals an actionable bug or needed improvement, automatically file a sanitized GitHub issue without waiting for a separate request. Search open and closed issues first. Reuse an existing ticket for the same work, keep independent fixes separate, and report the issue links to the user. Filing an issue does not authorize implementation, hardware tests or a release.
+
 ### Triage labels
 
 Use the five default Matt Pocock triage labels. See [triage labels](docs/agents/triage-labels.md).
