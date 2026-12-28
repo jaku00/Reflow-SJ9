@@ -6,6 +6,8 @@ on:
     paths:
       - 'musicflow/**'
       - 'tests/**'
+      - 'tools/*image*'
+      - 'tools/scan_summary.py'
       - 'Dockerfile'
       - '.dockerignore'
       - 'compose.pull.yml'
@@ -38,46 +40,10 @@ jobs:
           node --check musicflow/server/web/app.js
           node --check musicflow/server/web/theme.js
           node tests/favorites_ui.js
-      - name: Build Linux AMD64 gateway and isolated test companion
-        run: |
-          base=$(sed -n 's/^ARG PYTHON_IMAGE=//p' Dockerfile)
-          [[ "$base" =~ ^python:3\.12-slim-trixie@sha256:[a-f0-9]{64}$ ]]
-          docker pull "$base"
-          echo "Base image $base" >> "$GITHUB_STEP_SUMMARY"
-          docker build --label org.opencontainers.image.version="$VERSION" --build-arg PYTHON_IMAGE="$base" --label org.opencontainers.image.source="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" --label org.opencontainers.image.revision="$GITHUB_SHA" -t "$IMAGE:gateway" .
-          git archive HEAD tests | tar -x -C "$RUNNER_TEMP"
-          docker build -t "$IMAGE:check" -f - "$RUNNER_TEMP/tests" <<'EOF'
-          FROM ghcr.io/jaku00/reflow-sj9:gateway
-          COPY . ./tests
-          HEALTHCHECK NONE
-          CMD ["python", "-S", "-m", "tests.synology_check"]
-          EOF
-      - name: Verify the exact pull-only project without LAN access
-        run: |
-          trap 'docker compose -f compose.pull.yml down' EXIT
-          docker compose -f compose.pull.yml up --pull never --abort-on-container-exit --exit-code-from check
-      - name: Verify favorites across two non-root containers
-        run: |
-          docker compose -f compose.gateway.yml config --quiet
-          volume=$(mktemp -d)
-          docker run --rm --network none --read-only --cap-drop ALL --cap-add CHOWN --user 0:0 --security-opt no-new-privileges:true -v "$volume:/data" "$IMAGE:gateway" python -IS -c "import os; os.chown('/data', 10001, 10001)"
-          for phase in write read; do
-            docker run --rm -i --network none --read-only --cap-drop ALL \
-              --security-opt no-new-privileges:true -v "$volume:/data" \
-              "$IMAGE:gateway" python -S - "$phase" < tests/volume_smoke.py
-          done
+      - name: Build and test Linux AMD64 gateway and isolated test companion
+        run: bash tools/verify_images.sh
       - name: Scan release images with checksum-pinned Trivy
-        run: |
-          cd "$RUNNER_TEMP"
-          curl -fsSL --retry 3 https://github.com/aquasecurity/trivy/releases/download/v0.77.0/trivy_0.77.0_Linux-64bit.tar.gz -o scanner.tgz
-          echo 'c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6  scanner.tgz' | sha256sum -c -
-          tar xzf scanner.tgz trivy
-          for role in gateway check; do
-            ./trivy image --image-src docker --scanners vuln --no-progress --format json -o "$role.json" "$IMAGE:$role"
-            jq -r --arg role "$role" '[$role, ([.Results[]?.Vulnerabilities[]?] | group_by(.Severity)[] | "\(.length) \(.[0].Severity)")] | join(" ")' "$role.json" | tee -a "$GITHUB_STEP_SUMMARY"
-            ./trivy convert --format table --severity HIGH,CRITICAL "$role.json"
-            jq -e '[.Results[]?.Vulnerabilities[]? | select(.Severity=="CRITICAL" and (.FixedVersion // "")!="")] | length == 0' "$role.json"
-          done
+        run: bash tools/scan_images.sh "gateway=$IMAGE:gateway" "check=$IMAGE:check"
       - name: Publish verified images
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

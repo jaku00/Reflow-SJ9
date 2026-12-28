@@ -2,6 +2,7 @@
 import asyncio
 import json
 import os
+import ssl
 import sys
 from pathlib import Path
 import urllib.request
@@ -11,7 +12,12 @@ from musicflow.server.http import HttpServer
 
 
 async def main(phase):
-    assert os.getuid() == 10001
+    assert os.getuid() == os.getgid() == 10001
+    assert os.statvfs("/").f_flag & os.ST_RDONLY
+    status = dict(line.split(":", 1) for line in Path("/proc/self/status").read_text().splitlines())
+    assert int(status["CapEff"], 16) == 0 and int(status["NoNewPrivs"]) == 1
+    # HTTPS radio relays need the image's CA certificates.
+    assert ssl.create_default_context().cert_store_stats()["x509_ca"]
     server = await HttpServer(FixedSpeakerManager("127.0.0.1"), port=0).start()
     url = f"http://127.0.0.1:{server.port}/api/favorites"
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
