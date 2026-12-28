@@ -20,7 +20,8 @@ async def check_gateway(port, speaker):
     await request("GET", "/", host="foreign.example", expected=403)
     if b"Music Flow" not in await request("GET", "/"):
         raise RuntimeError("Missing web UI")
-    for _ in range(80):
+    # After a long test run the gateway may wait up to 30 seconds between connection attempts.
+    for _ in range(140):
         states = json.loads(await request("GET", "/api/speakers"))
         if len(states) == 1 and states[0]["online"] and states[0]["host"] == "127.0.0.1":
             break
