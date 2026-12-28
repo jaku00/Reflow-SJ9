@@ -29,12 +29,14 @@ async function api(path, body) {
   return stored;
 }
 const commands = [];
+const played = [];
 const context = { $, URL, api, document: {createElement: element},
-  cmd: (action, value) => commands.push([action, value]),
+  cmd: (action, value, name) => { if (action.startsWith("play_")) played.push([action, value, name]); else commands.push([action, value]); },
+  bulle() {},
   confirm: () => allow };
 vm.runInNewContext(src.slice(src.indexOf("const radioCard"), src.indexOf('$("scan").onclick')), context);
 function playback(s) {
-  const ui = {s, $, nomSource: () => "Network"};
+  const ui = {s, $, nomSource: () => "Network", nowPlaying: null, describeNow: () => ({radio: false})};
   vm.runInNewContext(src.slice(src.indexOf("// lecture"), src.indexOf('const poch =')), ui);
   return $("subtitle").textContent;
 }
@@ -42,7 +44,7 @@ async function diagnostics() {
   const online = {id: "x", online: true, function: 0, play: {state: "stopped"}};
   let info = {relay: {active: false, state: "stopped"}}, failure = null, bubble = "", during = "";
   const ui = {$, bulle: text => { bubble = text; }, update() {}, describeRelay() {}, encodeURIComponent,
-    current: "x", speakers: new Map([["x", online]]),
+    render() {}, current: "x", speakers: new Map([["x", online]]),
     api: async path => {
       if (path === "info") return info;
       during = $("transfer-status").textContent;
@@ -109,7 +111,39 @@ async function diagnostics() {
   assert.equal(error(), "");
   assert.match(status(), /^Audio transfer/);
 }
+function nowPlayingCard() {
+  const ui = {};
+  const start = src.indexOf("let nowPlaying = null"), end = src.indexOf("function limite(");
+  assert(start > 0 && end > start);
+  vm.runInNewContext(src.slice(start, end), ui);
+  const s = {online: true}, value = (v, origin) => ({value: v, origin});
+  const now = {path: "relay", station: "<b>YleX</b>", title: "<i>Song</i>", artist: "Artist", quality: {
+    codec: value("AAC", "reported"), bitrate: value(192, "estimated"), channels: value(2, "detected"), sample_rate: value(44100, "detected")}};
+  const card = ui.describeNow(now, s);
+  assert.deepEqual([card.radio, card.station, card.title, card.subtitle], [true, "<b>YleX</b>", "<i>Song</i>", "Artist"]);
+  assert.equal(card.summary, "AAC · ~192 kbps · Stereo");
+  assert.equal(card.details.codec, "AAC · reported by the station");
+  assert.equal(card.details.bitrate, "~192 kbps · estimated from the audio");
+  assert.equal(card.details["sample-rate"], "44.1 kHz · read from the audio");
+  const plain = ui.describeNow({path: "relay", station: null, title: null, artist: null, quality: {codec: value("MP3", "reported"), bitrate: null}}, s);
+  assert.deepEqual([plain.station, plain.title, plain.subtitle, plain.summary, plain.details.bitrate],
+    ["Internet radio", "Live broadcast", "No track details from station", "MP3", "Unknown"]);
+  assert.equal(ui.describeNow({...now, title: "One line", artist: null}, s).subtitle, "");
+  const direct = ui.describeNow({path: "direct", station: "YleX", title: null, quality: {}}, s);
+  assert.deepEqual([direct.radio, direct.title, direct.summary], [true, "Live broadcast", "Stream details"]);
+  assert.equal(ui.describeNow({path: "direct", station: null, quality: {}}, s).radio, false);
+  const assistant = ui.describeNow({path: "music_assistant", station: null, quality: {codec: value("FLAC", "reported")}}, s);
+  assert.deepEqual([assistant.radio, assistant.summary], [false, "Relay: FLAC"]);
+  assert.match(assistant.details.source, /original source quality is unknown/);
+  for (const [entry, speaker] of [[null, s], [now, {online: false}], [now, undefined]]) {
+    assert.equal(ui.describeNow(entry, speaker).radio, false);
+    assert.equal(ui.describeNow(entry, speaker).summary, "");
+  }
+  for (const [name, letters] of [["YleX", "Y"], ["Raadio 2", "R2"], ["öö-äär fm", "ÖÄ"], ["...", ""]]) assert.equal(ui.initials(name), letters);
+  assert(!/lossless|\bHD\b/i.test(src.slice(start, end)));
+}
 async function test() {
+  nowPlayingCard();
   await diagnostics();
   const speaker = {online: false, play: {state: "playing", title: "Old station"}};
   assert.equal(playback(speaker), "Offline");
@@ -157,6 +191,13 @@ async function test() {
   assert.equal(list.children[0].children[0].textContent, "▶ <b>New</b>");
   list.children[0].children[2].onclick();
   assert.equal(stored.length, 1);
+  list.children[0].children[0].onclick();
+  await context.playStation("https://radio.example/x");
+  $("relay-mode").checked = false;
+  await context.playStation("https://radio.example/x?token=secret");
+  $("relay-mode").checked = true;
+  assert.deepEqual(played, [["play_relay", old.url, "<b>New</b>"], ["play_relay", "https://radio.example/x", ""],
+    ["play_url", "https://radio.example/x?token=secret", "radio.example"]]);
   allow = true;
   list.children[0].children[2].onclick();
   await new Promise(resolve => setImmediate(resolve));
@@ -177,6 +218,6 @@ async function test() {
   $("search-name").value = "";
   await $("search-radio").onclick();
   assert.match(results.children[0].textContent, /Country FM/);
-  console.log("PASS playback diagnostics, discovery, favorites controls and gateway version");
+  console.log("PASS now playing, playback diagnostics, discovery, favorites controls and gateway version");
 }
 test().catch(error => { console.error(error); process.exitCode = 1; });

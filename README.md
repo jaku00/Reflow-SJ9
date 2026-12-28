@@ -63,6 +63,22 @@ Audio transfer never proves audible sound. In direct mode the gateway sees only 
 
 In /api/info, `relay.state` is `connecting`, `buffering`, `transferring`, `stopped` or `failed`. `relay.error` is text for people and can change. `relay.error_code` is `destination`, `dns`, `tls`, `connection`, `timeout`, `http`, `format`, `response` or `speaker`. A rejected play_relay command returns HTTP 502 with `error` and the same `code`, or `stopped` if another command replaced it.
 
+### Station, track and stream quality
+
+The Playback card shows the station, the current track and the stream format. Select the stream badge for the sample rate, the source and where each value comes from.
+
+| Path | Station name | Track | Codec, bitrate, channels, sample rate |
+| --- | --- | --- | --- |
+| Station through the gateway relay | Name sent with the command, shared favorite, station header, then public host name | ICY StreamTitle, when the station sends it | Station headers, completed from MP3 and AAC frame headers |
+| Direct playback | Name sent with the command or shared favorite | Only what the speaker reports | Unknown to the gateway |
+| Music Assistant relay | None | Only what the speaker reports | Relay format only. The original source quality is unknown |
+
+**Reported** values come from the station or Music Assistant and are not verified. **Read from the audio** means the frame headers contain the value. **Estimated** bitrates start with `~` and average the first 64 KiB. Missing values stay unknown. Reflow never derives an HD or lossless claim from them. AAC frame headers can understate AAC+, so an uncertain sample rate or mono channel is left out.
+
+StreamTitle has no fixed format. Text with exactly one ` - ` is shown as artist and title, which is a convention stations can break. Any other text stays one line. Without a title the card shows **Live broadcast**. Titles can change a few seconds before the sound does, because the gateway and speaker buffer audio. The relay asks public stations for ICY metadata and removes it, so the speaker receives the same audio bytes. If a station answers with unusable metadata framing, the gateway asks once more without metadata.
+
+In /api/info, `now_playing` is null without a current session. Otherwise it holds `path` (`relay`, `direct` or `music_assistant`), `station`, `station_origin` (`label`, `favorite`, `station` or `host`), `title`, `artist` and `quality`. Each quality entry is null or has a `value` and an `origin` (`reported`, `detected` or `estimated`). Bitrate is in kbit/s and sample rate in Hz. Render all text as plain text. The commands play_relay and play_url accept an optional `name` of 1-80 characters next to `value`.
+
 ### Shared favorites
 
 The header displays the running gateway version from /api/info. It does not contact GitHub to check for updates.

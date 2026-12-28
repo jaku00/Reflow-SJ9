@@ -76,6 +76,12 @@ With MUSICFLOW_RELAY_HOSTS omitted, trusted LAN clients can cause outbound HTTP(
 
 Audio requests require the configured speaker IP and a temporary random path on the existing HTTP listener. LAN HTTP is unencrypted and source IP is not authentication. Never publish this listener on the internet. Relay mode adds NAS outbound network access. The existing direct command still sends URLs to the speaker independently.
 
+### Station text
+
+Station names and ICY titles are untrusted. The gateway removes control and formatting characters, words containing a link or a query string, and everything beyond 80 characters for names or 200 for titles. The web interface assigns them as plain text only. StreamUrl and artwork are ignored and never requested. Cards without artwork use initials.
+
+Playback errors and the `relay` section of /api/info still contain no URL, host or address, so they can be shared. `now_playing` is separate. It may contain the public DNS name of a station relayed without any other name, never its port, path or query, an IP address or a Music Assistant address. The gateway does not show the host of a direct URL because it can be private. The web interface sends that host as the name when a user pastes a direct URL without one. Clients on the trusted LAN can already read complete favorite URLs.
+
 ## Music Assistant relay
 
 MUSICFLOW_MA_ORIGIN opts into one private HTTP IPv4 address and explicit port. Trusted gateway clients can trigger requests to supported Music Assistant stream paths on this address. No redirects, DNS, authentication headers or cookies are used on this path. Use only a dedicated trusted Music Assistant endpoint. The speaker-only session restrictions also apply to these streams. The station relay retains its public-only upstream policy. Other direct URLs still go to the speaker.

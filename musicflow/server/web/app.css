@@ -72,6 +72,30 @@ code { font-size: 12.5px; }
 .titre-piste { text-align: center; min-width: 0; display: grid; gap: 2px; }
 .titre-piste b { font-size: 17px; font-weight: 600; letter-spacing: -.015em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .titre-piste span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-height: 1.45em; }
+/* radio : nom de la station, initiales et format du flux */
+.lecteur-tete { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.en-direct { display: inline-flex; align-items: center; gap: 8px; color: var(--on); }
+.initiales { display: none; font-size: clamp(44px, 14vw, 72px); font-weight: 800; letter-spacing: -.05em; line-height: 1; text-shadow: 0 4px 18px rgba(0,0,0,.25); }
+.pochette.radio .pochette-ic { display: none; }
+.pochette.radio .initiales { display: block; }
+.pochette.radio { width: min(56%, 180px); --a: #7667ff; --b: #33287a;
+  background: repeating-radial-gradient(circle at 100% 100%, transparent 0 13px, rgba(255,255,255,.13) 13px 14px), linear-gradient(150deg, var(--a), var(--b)); }
+.pochette.radio[data-teinte="1"] { --a: #058f95; --b: #123f52; }
+.pochette.radio[data-teinte="2"] { --a: #c2477f; --b: #4b1f52; }
+.pochette.radio[data-teinte="3"] { --a: #b8692c; --b: #54281c; }
+.station { margin: 0; text-align: center; font-size: 15px; font-weight: 600; color: var(--down); overflow-wrap: anywhere; }
+.titre-piste.radio b { font-size: 22px; line-height: 1.25; white-space: normal; overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
+.titre-piste.radio span { white-space: normal; overflow-wrap: anywhere; }
+.flux { text-align: center; }
+.flux summary { display: inline-flex; align-items: center; gap: 8px; max-width: 100%; min-height: 36px; padding: 7px 14px; border-radius: 999px;
+  border: 1px solid var(--line-strong); background: rgba(255,255,255,.06); font-size: 13px; cursor: pointer; list-style: none; }
+.flux summary::-webkit-details-marker { display: none; }
+.flux summary::after { content: ""; width: 6px; height: 6px; margin-top: -3px; flex: none; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }
+.flux[open] summary::after { margin-top: 3px; transform: rotate(225deg); }
+.flux summary:hover { background: rgba(255,255,255,.12); }
+.flux table { margin-top: 10px; }
+.flux th { white-space: nowrap; vertical-align: top; }
 .transport { display: flex; justify-content: center; align-items: center; gap: 22px; }
 .grand-rond { width: 44px; height: 44px; }
 .grand-rond svg { width: 20px; height: 20px; }

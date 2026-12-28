@@ -11,6 +11,7 @@ from urllib.parse import urljoin, urlsplit
 
 from .. import __version__
 from .ma_streams import allowed_stream
+from .nowplaying import Report
 
 WINDOW = 1024 * 1024
 MAX_RANGE = 256 * 1024
@@ -31,6 +32,9 @@ FORMATS = {
     "audio/x-aac": ("audio/aac", ".aac"),
     "audio/aac+": ("audio/aacp", ".aac"),
 }
+
+
+METAINT = re.compile(r"[0-9]{1,10}")
 
 
 class StreamError(Exception):
@@ -212,13 +216,14 @@ async def decoded_body(reader, headers):
         raise StreamError("Truncated compressed audio response")
 
 
-async def audio_body(reader, headers):
-    """Discard ICY length bytes and metadata, independent of network read boundaries."""
+async def audio_body(reader, headers, report=None):
+    """Remove ICY length bytes and metadata, independent of network read boundaries."""
     raw = headers.get("icy-metaint", "0")
-    if not re.fullmatch(r"[0-9]{1,10}", raw):
+    if not METAINT.fullmatch(raw):
         raise StreamError("Invalid ICY metadata interval")
     interval = remaining = int(raw)
     skip = 0
+    metadata = bytearray()  # at most 255 * 16 bytes
     async for block in decoded_body(reader, headers):
         if not interval:
             yield block
@@ -228,8 +233,13 @@ async def audio_body(reader, headers):
         while pos < len(block):
             if skip:
                 count = min(skip, len(block) - pos)
+                metadata += block[pos:pos + count]
                 pos += count
                 skip -= count
+                if not skip:
+                    if report:
+                        report.metadata(bytes(metadata))
+                    metadata.clear()
             elif remaining:
                 count = min(remaining, len(block) - pos)
                 audio.extend(block[pos:pos + count])
@@ -242,11 +252,19 @@ async def audio_body(reader, headers):
         if audio:
             yield bytes(audio)
     if skip:
-        raise StreamError("Truncated ICY metadata block")
+        # A connection lost inside a block is an ordinary disconnection.
+        raise StreamError("The station closed the audio connection. Try again or choose another stream.",
+                          "connection", temporary=True)
+
+
+class Format(tuple):
+    """The (mime, suffix) pair yielded with each block, plus what this connection reported."""
+    report = None
 
 
 async def source(url, hosts, ma=None):
-    for _ in range(4):
+    icy = not ma
+    for _ in range(5):
         if ma:
             if not allowed_stream(ma, url):
                 raise StreamError("Invalid Music Assistant destination", "destination")
@@ -260,7 +278,8 @@ async def source(url, hosts, ma=None):
             path = (u.path or "/") + ("?" + u.query if u.query else "")
             writer.write((f"GET {path} HTTP/1.1\r\nHost: {u.netloc}\r\n"
                           f"User-Agent: Reflow-SJ9/{__version__}\r\nAccept: audio/mpeg, audio/aac, audio/aacp, */*\r\n"
-                          "Accept-Encoding: identity\r\nConnection: close\r\n\r\n").encode("ascii"))
+                          "Accept-Encoding: identity\r\n" + ("Icy-MetaData: 1\r\n" if icy else "")
+                          + "Connection: close\r\n\r\n").encode("ascii"))
             await writer.drain()
             head = await reader.readuntil(b"\r\n\r\n")
             lines = head[:-4].decode("latin1").split("\r\n")
@@ -287,7 +306,13 @@ async def source(url, hosts, ma=None):
                 fmt = ("audio/flac", ".flac") if "flac" in mime else ("audio/wav", ".wav")
             if not fmt:
                 raise format_error(mime, bool(ma))
-            async for data in audio_body(reader, headers):
+            if icy and not METAINT.fullmatch(headers.get("icy-metaint", "0")):
+                icy = False  # unusable framing must not cost the audio, so ask again without metadata
+                continue
+            fmt = Format(fmt)
+            fmt.report = Report(fmt[0], headers)
+            async for data in audio_body(reader, headers, fmt.report):
+                fmt.report.audio(data)
                 yield fmt, data
             return
         finally:
@@ -312,6 +337,7 @@ class Relay:
         self.error = self.error_code = None
         self.sent_at = None
         self.paused = False
+        self.report = self.station = None  # current connection, and the name the station gave
         self.closed = False
         self.task = asyncio.create_task(self.run(url, hosts))
 
@@ -350,13 +376,16 @@ class Relay:
                 got = False
                 try:
                     while True:
-                        (mime, suffix), data = await asyncio.wait_for(anext(stream), 15)
+                        fmt, data = await asyncio.wait_for(anext(stream), 15)
+                        mime, suffix = fmt
                         if self.mime is None:
                             self.mime = mime
                             self.path = "/relay/" + secrets.token_hex(24) + suffix
                         elif self.mime != mime:
                             raise StreamError("The station changed format. Restart playback.", "format")
                         got = True
+                        self.report = getattr(fmt, "report", None)
+                        self.station = self.report and self.report.name or self.station
                         if not self.clients and time.monotonic() - self.last > 45:
                             if not self.sent and not self.paused:
                                 self.fail(NEVER_REQUESTED, "speaker")
@@ -404,6 +433,7 @@ class Relay:
                 except (OSError, asyncio.IncompleteReadError) as exc:  # includes DNS, TLS and timeouts
                     self.fail(*describe(exc, bool(self.ma), got))
                 finally:
+                    self.report = None  # the track and quality belong to that connection
                     await stream.aclose()
                 if time.monotonic() - started > 60:
                     failures = 0

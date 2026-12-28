@@ -15,9 +15,13 @@ class Conflict(Exception):
     pass
 
 
-def validate(name, url):
+def validate_name(name):
     if not isinstance(name, str) or not name.isprintable() or not 1 <= len(name.strip()) <= 80:
         raise ValueError("Use a station name of 1-80 characters")
+
+
+def validate(name, url):
+    validate_name(name)
     if (not isinstance(url, str) or not url.isprintable() or len(url) > 4096
             or "\\" in url or "#" in url or any(c.isspace() for c in url)):
         raise ValueError("Invalid station URL")
@@ -81,6 +85,14 @@ def read(path):
     if len(data) > LIMIT:
         raise OSError
     return data
+
+
+def name_for(path, url):
+    """Name of the favorite with this URL. Never creates or repairs files."""
+    try:
+        return next((row["name"] for row in parse(read(path)) if row["url"] == url), None)
+    except (OSError, ValueError):
+        return None
 
 
 def write(path, data):

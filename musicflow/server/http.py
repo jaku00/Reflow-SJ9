@@ -11,7 +11,8 @@ from urllib.parse import unquote, urlsplit
 from .. import __version__, protocol as p
 from . import directory, favorites
 from .ma_streams import allowed_stream, valid_origin
-from .relay import NEVER_REQUESTED, Relay, StreamError, destination
+from .nowplaying import Playing
+from .relay import DOMAIN, NEVER_REQUESTED, Relay, StreamError, destination
 
 _LOG = logging.getLogger(__name__)
 WEB_ROOT = Path(__file__).parent / "web"
@@ -88,6 +89,7 @@ class HttpServer:
             h.strip().lower() for h in configured.split(",") if h.strip()
         }
         self.relay = None
+        self.playing = None
 
     async def start(self):
         self._server = await asyncio.start_server(self._handle, self.host, self.port, limit=16384)
@@ -214,7 +216,11 @@ class HttpServer:
                     relay.close()
                 return
 
-    async def _command(self, spk, action, value):
+    async def _started(self, playing, url):
+        """Name the session after its shared favorite, whichever client started it."""
+        playing.favorite = await asyncio.to_thread(favorites.name_for, self.favorites_path, url)
+
+    async def _command(self, spk, action, value, name=None):
         # HACS 1.1 uses play_url. Keep station redirects and direct playback
         # entirely separate from this opt-in private upstream.
         ma = None
@@ -240,14 +246,29 @@ class HttpServer:
             if self.relay:
                 self.relay.close()
                 self.relay = None
+            self.playing = None
+        if action == "play_url":
+            playing = self.playing = Playing(spk, uri=value, label=name)
+            try:
+                await spk.command(action, value)
+            except BaseException:
+                if self.playing is playing:
+                    self.playing = None
+                raise
+            return await self._started(playing, value)
         if action != "play_relay":
             return await spk.command(action, value)
         relay = self.relay = Relay(value, self.relay_hosts, ma)
+        host = urlsplit(value).hostname
+        # A public DNS name is a last resort for the card. Addresses and Music Assistant are never named.
+        playing = self.playing = Playing(spk, relay, label=name,
+                                         host=None if ma or not DOMAIN.fullmatch(host) else host.removeprefix("www."))
         try:
+            await self._started(playing, value)
             await asyncio.wait_for(relay.ready.wait(), 16)
             if relay.closed or relay is not self.relay:
                 raise StreamError(relay.error or "Playback was stopped or replaced", relay.error_code or "stopped")
-            url = f"http://{self.host}:{self.port}{relay.path}"
+            url = playing.uri = f"http://{self.host}:{self.port}{relay.path}"
             client = spk.client
             await spk.command("play_url", url)
             if relay is self.relay and not relay.closed:
@@ -325,7 +346,8 @@ class HttpServer:
             return await self._send(writer, 200, {"name": "Reflow Local", "version": __version__,
                 "music_assistant_relay": bool(self.ma_origin),
                 "airplay": False, "relay_enabled": self.relay_hosts is None or bool(self.relay_hosts),
-                "relay": self.relay.info() if self.relay else {"active": False, "state": "stopped"}})
+                "relay": self.relay.info() if self.relay else {"active": False, "state": "stopped"},
+                "now_playing": self.playing.info() if self.playing else None})
         if path == "/api/speakers" and method == "GET":
             return await self._send(writer, 200, [s.state for s in m.speakers.values()])
         if path == "/api/meta" and method == "GET":
@@ -345,10 +367,14 @@ class HttpServer:
                 return await self._send(writer, 404, {"error": "Unknown speaker"})
             try:
                 payload = json.loads(body or b"{}")
-                if not isinstance(payload, dict) or set(payload) - {"value"}:
+                extra = {"name"} if parts[4] in ("play_url", "play_relay") else set()
+                if not isinstance(payload, dict) or set(payload) - {"value"} - extra:
                     raise ValueError("Expected JSON object with value")
                 value = validate_command(parts[4], payload.get("value"))
-                await asyncio.wait_for(self._command(spk, parts[4], value), 20)
+                name = payload.get("name")
+                if name is not None:
+                    favorites.validate_name(name)
+                await asyncio.wait_for(self._command(spk, parts[4], value, name), 20)
             except StreamError as e:
                 return await self._send(writer, 502, {"error": str(e), "code": e.code})
             except (ValueError, TypeError, AttributeError) as e:
