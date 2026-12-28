@@ -13,6 +13,8 @@ This is a user-authorized custom fork of MIT-licensed Reflow 1.1.0 for an LG SJ9
 
 ## Agent skills
 
+Any coding agent can follow [the contribution workflow](CONTRIBUTING.md) without installing additional skills. Check issue dependencies and coordinate work on separate branches.
+
 ### Issue tracker
 
 Track issues and specifications in GitHub Issues for `jaku00/Reflow-SJ9`. See [issue tracker](docs/agents/issue-tracker.md).

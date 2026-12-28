@@ -1,0 +1,53 @@
+name: Radio compatibility
+on:
+  pull_request:
+  push:
+    branches: [main]
+    paths:
+      - 'tools/**'
+      - 'tests/**'
+      - 'musicflow/**'
+      - '.github/workflows/radio-compatibility.yml'
+  workflow_dispatch:
+    inputs:
+      seed:
+        description: Sample seed for live public station HEAD checks
+        required: true
+        default: '164'
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  offline:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Test relay and sampler with local fixtures
+        run: |
+          python3 -S -m unittest discover -v
+          node --check musicflow/server/web/app.js
+          node --check musicflow/server/web/theme.js
+          node tests/favorites_ui.js
+
+  sample:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    needs: offline
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Sample GitHub country playlists
+        env:
+          SEED: ${{ inputs.seed }}
+        run: |
+          [[ "$SEED" =~ ^[0-9]{1,10}$ ]]
+          echo 'Station headers with synthetic data. Audible playback is untested.' >> "$GITHUB_STEP_SUMMARY"
+          set -o pipefail
+          python3 -S -m tools.sample_radio --seed "$SEED" | tee /dev/stderr | sed 's/^/    /' >> "$GITHUB_STEP_SUMMARY"

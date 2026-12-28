@@ -2,6 +2,8 @@
 
 Independent MIT-licensed fork of Reflow for one LG SJ9 soundbar.
 
+[Contributing with an AI tool or by hand](CONTRIBUTING.md) · [Radio compatibility checks](https://github.com/jaku00/Reflow-SJ9/actions/workflows/radio-compatibility.yml)
+
 **Home Assistant:** [Install Reflow SJ9 through HACS](HOME_ASSISTANT.md) to control the gateway and use its shared favorites. The custom integration uses the existing gateway and does not require a separate Docker image.
 
 **[Install the single-container gateway](#single-container-setup)** with [docker-compose.yml](docker-compose.yml). It pulls the published image and stores favorites in the project folder. Replace the documentation addresses in your private copy. The separate [optional hardware-free check](SYNOLOGY-CHECK.md) uses test containers and is unnecessary for normal operation.

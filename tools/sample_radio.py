@@ -3,6 +3,9 @@ import asyncio
 import argparse
 import gzip
 import random
+import json
+import secrets
+import ssl
 import zlib
 from collections import Counter
 from unittest.mock import AsyncMock, Mock, patch
@@ -41,6 +44,11 @@ async def probe(url):
 
 async def replay(head, fields):
     # Use the actual relay parser with a synthetic body, never a station audio request.
+    mime = fields.get("content-type", "").partition(";")[0].strip().lower()
+    if not mime:
+        return "missing_media_type"
+    if mime not in relay.FORMATS:
+        return "unsupported_media"
     audio = bytes(range(256)) * 32
     raw = audio
     interval = fields.get("icy-metaint", "0")
@@ -64,12 +72,19 @@ async def replay(head, fields):
     return "pass" if got == audio else "mismatch"
 
 
-async def main(seed):
+async def sample(seed):
     rng = random.Random(seed)
     selected = []
     used = set()
-    for country in ("FI", "EE", "SE", "DE"):
-        rows = list(await asyncio.wait_for(directory.fetch(directory.GITHUB, ("", country)), 12))
+    countries = {key: Counter() for key in ("FI", "EE", "SE", "DE")}
+    failures = []
+    for country in countries:
+        try:
+            rows = list(await asyncio.wait_for(directory.fetch(directory.GITHUB, ("", country)), 12))
+        except (OSError, ValueError, RecursionError, relay.StreamError,
+                asyncio.IncompleteReadError, asyncio.LimitOverrunError):
+            failures.append(country)
+            continue
         rng.shuffle(rows)
         count = 0
         for row in rows:
@@ -86,26 +101,49 @@ async def main(seed):
         async with sem:
             try:
                 return await asyncio.wait_for(probe(item["url"]), 7)
-            except Exception as exc:
-                return type(exc).__name__
+            except TimeoutError:
+                return "timeout"
+            except ssl.SSLCertVerificationError:
+                return "certificate_error"
+            except relay.StreamError:
+                return "policy_blocked"
+            except (ValueError, IndexError, asyncio.IncompleteReadError, asyncio.LimitOverrunError):
+                return "invalid_headers"
+            except OSError:
+                return "connection_error"
 
     responses = await asyncio.gather(*(check(item) for item in selected))
     counts = Counter()
     for item, response in zip(selected, responses):
-        extra = ""
         if isinstance(response, tuple):
-            head, fields = response
-            extra = ascii(fields.get("content-type", ""))[:50] + " icy=" + ascii(fields.get("icy-metaint", "-"))[:15]
             try:
-                response = await replay(head, fields)
-            except Exception as exc:
-                response = "parser error: " + type(exc).__name__
-        print(item["country"], item["host"], response, extra)
+                response = await replay(*response)
+            except Exception:
+                # Do not expose arbitrary upstream data in CI output.
+                response = "parser_error"
+        elif response == "HTTP 451":
+            response = "http_451"
+        elif response in ("HTTP 400", "HTTP 405", "HTTP 501"):
+            response = "head_refused"
+        countries[item["country"]][response] += 1
         counts[response] += 1
-    print(dict(counts))
+    return dict(seed=seed, sample_size=len(selected), countries=countries,
+                results=counts, playlist_errors=failures)
+
+
+def exit_code(report):
+    results = report["results"]
+    if results.get("parser_error") or results.get("mismatch"):
+        return 1
+    if report["playlist_errors"] or not all(report["countries"].values()) or not results.get("pass"):
+        return 2
+    return 0
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--seed", type=int, help="Repeat a selection for unchanged playlists")
-    asyncio.run(main(parser.parse_args().seed))
+    seed = parser.parse_args().seed
+    report = asyncio.run(sample(secrets.randbits(32) if seed is None else seed))
+    print(json.dumps(report, indent=2))
+    raise SystemExit(exit_code(report))
