@@ -49,6 +49,62 @@ class MonitorTests(unittest.IsolatedAsyncioTestCase):
         target = seen() + count
         await self.until(lambda: seen() >= target)
 
+    async def test_replay_live_station_after_connection_loss(self):
+        await self.check_reconnect(2)
+
+    async def test_no_replay_after_volume_change(self):
+        await self.check_reconnect(1, vol=60)
+
+    async def test_no_replay_on_other_input(self):
+        await self.check_reconnect(1, function=3)
+
+    async def test_no_replay_if_already_playing(self):
+        await self.check_reconnect(1, playing=0)
+
+    async def test_no_replay_after_stop_during_outage(self):
+        await self.check_reconnect(1, stop=True)
+
+    async def test_no_replay_after_standby(self):
+        await self.check_reconnect(1, standby=True)
+
+    async def check_reconnect(self, count, stop=False, standby=False, **changes):
+        from musicflow.server.http import HttpServer
+        from tests.test_relay import DATA, HOSTS, URL
+
+        async def source(url, hosts):
+            yield relay.FORMATS["audio/mpeg"], DATA
+            await asyncio.Event().wait()
+
+        self.fake.state["playing"] = 0
+        await self.begin()
+        server = HttpServer(None)
+        server.relay_hosts = HOSTS
+        with patch.object(relay, "source", source):
+            await server._command(self.speaker, "play_relay", URL)
+            self.addCleanup(server.relay.close)
+            server.relay.sent = 4096
+            def plays():
+                return [m["data"]["item"]["uri"] for m in self.fake.received
+                        if m["msg"] == "LOCAL_PLAY_URL"]
+            await self.until(lambda: len(plays()) == 1)
+            self.fake.state["playing"] = 2
+            self.fake.state.update(changes)
+            if standby:
+                for writer in self.fake._writers:
+                    self.fake._reply(writer, "POWER_OFF", {})
+                await self.until(lambda: not self.speaker.state["online"])
+            for writer in list(self.fake._writers):
+                writer.close()
+            await self.until(lambda: not self.speaker.state["online"])
+            if stop:
+                with self.assertRaises(ConnectionError):
+                    await server._command(self.speaker, "stop", None)
+                self.assertFalse(self.speaker.state["recovering"])
+            await self.until(lambda: self.speaker.state["online"])
+            await self.polls(3)
+            self.assertEqual(len(plays()), count)
+            self.assertEqual(len(set(plays())), 1)
+
     async def test_online_again_after_power_off_on_same_connection(self):
         await self.begin()
         client = self.speaker.client

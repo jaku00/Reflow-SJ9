@@ -225,6 +225,8 @@ class HttpServer:
             if not spk.state["online"]:
                 raise ConnectionError
         replace = action in ("play_relay", "play_url", "stop", "function", "next", "previous")
+        if replace or action == "pause":
+            spk.station = None
         if (replace or action == "pause") and self._watch:
             self._watch.cancel()
             self._watch = None
@@ -243,6 +245,8 @@ class HttpServer:
             client = spk.client
             await spk.command("play_url", url)
             if relay is self.relay and not relay.closed:
+                if not ma:
+                    spk.station = (relay, url)
                 self._watch = asyncio.create_task(self._watch_start(spk, relay, url, client))
         except asyncio.TimeoutError:
             relay.close()

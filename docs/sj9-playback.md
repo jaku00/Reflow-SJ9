@@ -1,0 +1,68 @@
+# SJ9 playback validation (issue #2)
+
+Real wired SJ9, gateway 1.6.4, volume 19, unmuted. No firmware changes.
+The listener confirmed clear audio separately for each of the first two
+streams. Byte counters measure gateway traffic, not audible output.
+
+| Test | Gateway observation | Listener evidence |
+| --- | --- | --- |
+| Existing AAC session | One client, increasing bytes, zero retries over 205 seconds including 44 seconds at 19 before pause | Clear at 19 |
+| Pause and resume | Paused with zero clients after five seconds. Play initially reported playing with zero clients. Within seven seconds one client was back and sent bytes increased. | Resume latency not independently timed |
+| Switch from AAC to MP3 weather via relay | One client, audio/mpeg, sent bytes increased from 652040 to 897320 over 64 seconds with zero retries | Clear at 19 |
+
+## Recovery observations
+
+1. Disconnect only the speaker Ethernet cable for about 20 seconds during
+   MP3 playback and reconnect. The gateway reported offline for at least
+   15 seconds while cached playback still said playing and sent bytes rose.
+   After reconnect it reported online but stopped with zero clients for at
+   least 26 seconds. The listener heard silence. Reissuing play_relay showed
+   buffering, playing two seconds later and one client at six seconds.
+   The listener confirmed clear audio again.
+2. Switch off and on with the remote during playback. The speaker stayed
+   online in three-second samples but stopped, lost the relay client and
+   did not resume audibly. This tests standby, not a mains power cycle.
+3. Send the same weather station over plain HTTP with play_url. The PC
+   received HTTP 200 audio/mpeg on GET. The speaker reported buffering,
+   error at two seconds and stopped at six seconds. Cause unknown.
+4. Repeat the identical HTTP URL with play_relay. Buffering changed to
+   playing within two seconds. The listener confirmed clear sound. After
+   33 seconds, stop ended the relay and a refresh confirmed stopped at 19.
+
+5. Play a spoken stream listed as AAC+ and served as audio/aacp through
+   the relay. The SJ9 was buffering at six seconds and playing at twelve.
+   The listener confirmed clear audio at 19. Playback was still reported
+   at 111 seconds with one client and zero retries. The codec label was
+   corroborated by the server, without independent bitstream analysis.
+
+A physical cold restart remains untested. With the owner present, start
+a station at 19, disconnect only the SJ9 power for 20 seconds, reconnect
+and check source, volume and online state before any manual replay.
+Record whether sound returns separately from the reported state.
+
+## Branch behavior (simulated, pending device validation)
+
+A dropped speaker connection clears cached playback. For an active public
+radio relay, the gateway can resend the same temporary URL once if the
+speaker reconnects within 40 seconds, reports stopped on network input,
+has unchanged volume, is unmuted and has no competing URI or relay client.
+A power-off notification, pause, stop or replacement cancels recovery.
+This does not restart direct URLs or Music Assistant sessions. An abrupt
+power cut without notification can look like a network outage.
+Repeat the Ethernet test on the updated gateway before closing issue #2.
+
+## Android client path
+
+Use the configured LAN gateway on port 8085. Read GET /api/speakers,
+verify online state and URL-encode the selected ID. POST JSON to
+/api/speakers/{id}/play_relay with the public station URL in the value
+field. Use pause, play and stop with empty JSON objects. Keep the saved
+station URL separate from the temporary speaker relay URL.
+
+Give offline precedence over cached playback. Offer an explicit retry when
+online and stopped. Avoid automatic restart after intentional standby.
+Show a pending state while connecting. Poll speaker state and GET /api/info
+for an active relay, a connected client and advancing sent bytes. A successful
+command alone can precede a connection. Confirm sound with a listener in
+device tests. Recheck volume before retrying after an interruption.
+An AAC MIME type alone does not establish an HE-AAC (AAC+) profile.

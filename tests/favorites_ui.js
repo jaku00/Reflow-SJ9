@@ -33,7 +33,21 @@ const context = { $, URL, api, document: {createElement: element},
   cmd: (action, value) => commands.push([action, value]),
   confirm: () => allow };
 vm.runInNewContext(src.slice(src.indexOf("const radioCard"), src.indexOf('$("scan").onclick')), context);
+function playback(s) {
+  const ui = {s, $, nomSource: () => "Network"};
+  vm.runInNewContext(src.slice(src.indexOf("// lecture"), src.indexOf('const poch =')), ui);
+  return $("subtitle").textContent;
+}
 async function test() {
+  const speaker = {online: false, play: {state: "playing", title: "Old station"}};
+  assert.equal(playback(speaker), "Offline");
+  speaker.recovering = true;
+  assert.equal(playback(speaker), "Offline · reconnecting…");
+  speaker.online = true;
+  speaker.play.state = "buffering";
+  assert.equal(playback(speaker), "buffering…");
+  speaker.play.state = "error";
+  assert.equal(playback(speaker), "Playback error");
   $("radio-card").hidden = true;
   context.selectSource(5, 5);
   await new Promise(resolve => setImmediate(resolve));

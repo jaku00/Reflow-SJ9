@@ -221,12 +221,17 @@ function render() {
   $("speaker").classList.toggle("hors-ligne", !s.online);
 
   // lecture
-  const play = s.play || {};
-  const joue = play.state === "playing" || play.state === "buffering";
+  const play = s.online ? s.play || {} : {state: "offline"};
+  const joue = ["playing", "buffering", "reconnecting"].includes(play.state);
   const source = nomSource(s.function);
   $("title").textContent = play.title || play.app || source;
-  const etats = { playing: "playing", buffering: "buffering…", paused: "paused", stopped: "stopped", error: "error" };
-  $("subtitle").textContent = play.title ? [play.artist, play.album].filter(Boolean).join(" — ") : [play.app ? source : "", etats[play.state] || ""].filter(Boolean).join(" · ");
+  const labels = {
+    offline: s.recovering ? "Offline · reconnecting…" : "Offline",
+    reconnecting: "Reconnecting…", buffering: "buffering…", paused: "paused",
+    stopped: "stopped", error: "Playback error"
+  };
+  const details = [play.artist, play.album].filter(Boolean).join(" — ");
+  $("subtitle").textContent = labels[play.state] || details || play.state || "";
   const poch = $("artwork");
   const image = false; // no speaker-supplied external artwork requests
   poch.classList.toggle("avec-image", image);
@@ -329,7 +334,8 @@ for (const [id, max, c] of [["bass", 12, 6], ["treble", 12, 6], ["balance", 40, 
 $("mute").onclick = () => { const s = speakers.get(current); if (s) cmd("mute", !s.muted); };
 $("playpause").onclick = () => {
   const s = speakers.get(current); if (!s) return;
-  const joue = s.play && (s.play.state === "playing" || s.play.state === "buffering");
+  if (!s.online) return;
+  const joue = ["playing", "buffering", "reconnecting"].includes(s.play?.state);
   $("artwork").classList.toggle("en-lecture", !joue); // réponse immédiate, le serveur confirme ensuite
   cmd(joue ? "pause" : "play");
 };
