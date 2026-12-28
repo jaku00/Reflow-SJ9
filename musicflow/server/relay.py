@@ -36,9 +36,10 @@ FORMATS = {
 class StreamError(Exception):
     """Message shown to users. Never put a URL, host, address or upstream text in it."""
 
-    def __init__(self, message, code="response"):
+    def __init__(self, message, code="response", temporary=False):
         super().__init__(message)
         self.code = code
+        self.temporary = temporary  # a playing station may retry this
 
 
 PLAYLISTS = {"audio/x-mpegurl", "audio/mpegurl", "application/x-mpegurl", "application/vnd.apple.mpegurl",
@@ -49,15 +50,16 @@ NEVER_REQUESTED = ("The speaker accepted the command but never requested audio. 
 
 def http_error(code, ma=False):
     who = "Music Assistant" if ma else "The station"
+    temporary = code == 429 or code >= 500
     if code in (401, 403, 407, 451):
         hint = "Access was refused. The stream may need a login or be limited to some countries. Try another stream."
     elif code in (404, 410):
         hint = "There is no stream at this address. Check for an updated stream URL."
-    elif code == 429 or code >= 500:
+    elif temporary:
         hint = "The server is busy or has a problem. Try again later."
     else:
         hint = "No stream was received. Check the stream URL."
-    return StreamError(f"{who} returned HTTP {code}. {hint}", "http")
+    return StreamError(f"{who} returned HTTP {code}. {hint}", "http", temporary)
 
 
 def format_error(mime, ma=False):
@@ -380,7 +382,8 @@ class Relay:
                             self.ready.set()
                 except StreamError as exc:
                     self.fail(*describe(exc))
-                    return
+                    if not exc.temporary:
+                        return
                 except StopAsyncIteration as exc:
                     if self.ma:
                         if not self.received:

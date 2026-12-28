@@ -219,6 +219,96 @@ class DiagnosticsTests(unittest.IsolatedAsyncioTestCase):
                 stream.close()
                 await asyncio.gather(stream.task, return_exceptions=True)
 
+    async def reconnect(self, *replies):
+        """Play audio, lose the station, then answer each reconnect with the next reply."""
+        audio = b"HTTP/1.1 200 OK\r\nContent-Type: audio/mpeg\r\n\r\n" + AUDIO
+        replies, delays, errors, live = [audio, *replies], [], [], asyncio.Event()
+        attempts = 0
+        sleep = asyncio.sleep
+
+        async def connect(*args, **kwargs):
+            nonlocal attempts
+            data = replies[attempts]
+            attempts += 1
+            reader = asyncio.StreamReader()
+            if data is None:  # the station is back and stays connected
+                reader.feed_data(audio)
+                live.set()
+            else:
+                reader.feed_data(data)
+                reader.feed_eof()
+            return reader, Mock(drain=AsyncMock())
+
+        async def record(delay):
+            delays.append(delay)
+            errors.append(stream.info())
+            await sleep(0)
+
+        with patch.object(relay, "connect", connect), patch.object(asyncio, "sleep", record):
+            stream = relay.Relay(URL, None)
+            try:
+                async with asyncio.timeout(3):
+                    recovered = asyncio.create_task(live.wait())
+                    await asyncio.wait({stream.task, recovered}, return_when=asyncio.FIRST_COMPLETED)
+                    recovered.cancel()
+                    while live.is_set() and stream.received < 2 * len(AUDIO):
+                        await sleep(0)
+                info = stream.info()
+            finally:
+                stream.close()
+                await asyncio.gather(stream.task, return_exceptions=True)
+        for item in (info, *errors):
+            self.assert_private(item)
+        return info, attempts, delays, errors
+
+    async def test_temporary_http_error_during_reconnect_recovers(self):
+        for status in (429, 500, 503, 599):
+            with self.subTest(status=status):
+                busy = f"HTTP/1.1 {status} upstream-text\r\n\r\n".encode()
+                info, attempts, delays, errors = await self.reconnect(busy, busy, None)
+                self.assertEqual((attempts, info["retries"], delays), (4, 3, [1, 2, 3]))
+                self.assertEqual((errors[1]["state"], errors[1]["error_code"]), ("connecting", "http"))
+                self.assertIn(str(status), errors[1]["error"])
+                self.assertEqual((info["state"], info["error"], info["error_code"]), ("buffering", None, None))
+
+    async def test_temporary_http_error_stops_at_retry_limit(self):
+        busy = b"HTTP/1.1 503 upstream-text\r\n\r\n"
+        info, attempts, delays, _ = await self.reconnect(busy, busy, busy, None)
+        self.assertEqual((attempts, info["retries"], delays), (4, 3, [1, 2, 3]))
+        self.assertEqual((info["state"], info["error_code"]), ("failed", "http"))
+        self.assertIn("503", info["error"])
+
+    async def test_permanent_errors_during_reconnect_end_at_once(self):
+        redirect = "HTTP/1.1 302 Found\r\nLocation: {}\r\n\r\n"
+        for reply, code in [("HTTP/1.1 404 upstream-text\r\n\r\n", "http"),
+                            ("HTTP/1.1 403 upstream-text\r\n\r\n", "http"),
+                            (redirect.format("https://10.0.0.5/secret"), "destination"),
+                            (redirect.format("http://radio.example/secret"), "destination"),
+                            ("HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\r\n", "format"),
+                            ("HTTP/1.1 200 OK\r\nContent-Type: audio/aac\r\n\r\nabc", "format")]:
+            with self.subTest(reply=reply):
+                info, attempts, delays, _ = await self.reconnect(reply.encode(), None)
+                self.assertEqual((attempts, info["retries"], delays), (2, 1, [1]))
+                self.assertEqual((info["state"], info["error_code"]), ("failed", code))
+
+    async def test_temporary_http_error_without_retry(self):
+        busy = b"HTTP/1.1 503 upstream-text\r\n\r\n"
+        origin = "http://10.0.0.5:8097"
+        for ma, url in [(None, URL), (origin, origin + "/flow/s/q/i/p.mp3")]:
+            connect = AsyncMock(side_effect=lambda *a, **k: (self.reader(busy), Mock(drain=AsyncMock())))
+            target = patch.object(asyncio, "open_connection", connect) if ma else patch.object(relay, "connect", connect)
+            code, error = await self.failed(target, ma=ma, url=url)
+            self.assertEqual(code, "http")
+            self.assertIn("503", error)
+            self.assertEqual(connect.await_count, 1)
+
+    @staticmethod
+    def reader(data):
+        reader = asyncio.StreamReader()
+        reader.feed_data(data)
+        reader.feed_eof()
+        return reader
+
     async def test_failed_station_then_successful_retry(self):
         async with asyncio.timeout(12):
             await self.api_recovery()
