@@ -82,7 +82,7 @@ Web changes replace the file atomically and save the preceding version to favori
 
 GET `/api/favorites` returns the list. JSON POST to `/api/favorites/add` accepts name and url. Send the full entry including id and revision to `/api/favorites/edit`, or just id and revision to `/api/favorites/delete`. Writes return the updated list. HTTP 409 indicates a stale revision, duplicate URL or the 100-station limit.
 
-Omit MUSICFLOW_RELAY_HOSTS for automatic public MP3, AAC or AAC+ relay validation. HTTP 80 and HTTPS 443 are supported, plus 8000-8010, 8020, 8030, 8040, 8050, 8060, 8070, 8080, 8090, 8100, 8200, 8300, 8400, 8443, 8500, 8800, 8888 and 9000. Explicit legacy lists still restrict all hops to listed hosts and standard ports. An explicitly empty value disables the station relay. No transcoding or recording. The relay uses a 1 MiB rolling buffer, serves SJ9 range probes and retries transient disconnections up to three times. It expires after about 45 seconds with no audio clients. Avoid credentials and private URLs. See SECURITY.md.
+Omit MUSICFLOW_RELAY_HOSTS for automatic public MP3, AAC or AAC+ relay validation. HTTP 80 and HTTPS 443 are supported, plus 8000-8010, 8020, 8030, 8040, 8050, 8060, 8070, 8080, 8090, 8100, 8200, 8300, 8400, 8443, 8500, 8800, 8888 and 9000. Explicit legacy lists still restrict all hops to listed hosts and standard ports. An explicitly empty value disables the station relay. No transcoding or recording. The relay uses a 1 MiB rolling buffer, serves SJ9 range probes and retries transient disconnections up to three times, including HTTP 429 and 5xx answers while reconnecting. It expires after about 45 seconds with no audio clients. Avoid credentials and private URLs. See SECURITY.md.
 
 ## Single-container setup
 
