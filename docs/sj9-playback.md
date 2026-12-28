@@ -46,10 +46,14 @@ A dropped speaker connection clears cached playback. For an active public
 radio relay, the gateway can resend the same temporary URL once if the
 speaker reconnects within 40 seconds, reports stopped on network input,
 has unchanged volume, is unmuted and has no competing URI or relay client.
+The audio connection from before the outage can close after the speaker is
+back online (issue #21). The gateway then waits for it within the same 40
+seconds and checks the speaker again before the replay.
 A power-off notification, pause, stop or replacement cancels recovery.
 This does not restart direct URLs or Music Assistant sessions. An abrupt
 power cut without notification can look like a network outage.
 Repeat the Ethernet test on the updated gateway before closing issue #2.
+Record audible sound separately from the gateway status.
 
 ## Playback diagnostics (simulated, pending device validation)
 

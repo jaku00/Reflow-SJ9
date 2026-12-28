@@ -167,6 +167,8 @@ function diagnose(relay, s, rejected) {
   } else if (play === "error" && s.function === 0) {
     text = "Failed";
     error = error || "The speaker reported a playback error. Start the station again or try an MP3 stream.";
+  } else if (s.recovering) {
+    text = "Connecting · waiting to resume the station";
   } else if (r.active) {
     const idle = r.state === "buffering" && r.sent > 0;
     text = r.state === "transferring" ? "Audio transfer · the gateway is sending data. This does not confirm audible sound."
@@ -342,7 +344,7 @@ function render() {
   const labels = {
     offline: s.recovering ? "Offline · reconnecting…" : "Offline",
     reconnecting: "Reconnecting…", buffering: "buffering…", paused: "paused",
-    stopped: "stopped", error: "Playback error"
+    stopped: s.recovering ? "Reconnecting…" : "stopped", error: "Playback error"
   };
   const details = [play.artist, play.album].filter(Boolean).join(" — ");
   $("subtitle").textContent = labels[play.state] || (now.radio ? now.subtitle : details || play.state) || "";
