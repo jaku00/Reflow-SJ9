@@ -1,0 +1,46 @@
+name: Image security
+on:
+  push:
+    branches: [security/issue-3-docker-findings] # temporary, removed before review
+  pull_request:
+    paths:
+      - 'musicflow/**'
+      - 'tests/**'
+      - 'tools/*image*'
+      - 'tools/scan_summary.py'
+      - 'Dockerfile'
+      - '.dockerignore'
+      - 'compose.*.yml'
+      - '.github/workflows/images.yml'
+      - '.github/workflows/image-security.yml'
+  workflow_dispatch:
+
+# Verification only. Publishing stays in images.yml.
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    env:
+      IMAGE: ghcr.io/jaku00/reflow-sj9
+      BASELINE: 1.6.4
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Build and test both images
+        run: |
+          VERSION=$(python3 -S -c 'from musicflow import __version__; print(__version__)')
+          export VERSION
+          bash tools/verify_images.sh
+      - name: Scan the published baseline for comparison
+        env:
+          REPORT_ONLY: '1'
+        run: |
+          docker pull "$IMAGE:$BASELINE"
+          docker pull "$IMAGE:check-$BASELINE"
+          bash tools/scan_images.sh "baseline-gateway=$IMAGE:$BASELINE" "baseline-check=$IMAGE:check-$BASELINE"
+      - name: Scan the new images
+        run: bash tools/scan_images.sh "gateway=$IMAGE:gateway" "check=$IMAGE:check"

@@ -1,7 +1,10 @@
-ARG PYTHON_IMAGE=python:3.12-slim-trixie@sha256:df5f432ededef71dda688441d1e57f631b2427541ac6cce5cf65da41745d3f76
+ARG PYTHON_IMAGE=python:3.12-alpine3.25@sha256:3ed2b2d6f92e4b4fce1ae0ea0e6759f05799626387ec288962e947565ab7d3dc
 FROM ${PYTHON_IMAGE}
 WORKDIR /app
-RUN mkdir -m 0700 /data && chown 10001:10001 /data
+# The gateway has no PyPI dependencies, so the runtime needs no package installer.
+RUN python -m pip uninstall --yes --root-user-action=ignore pip \
+    && rm -rf /usr/local/lib/python3.12/ensurepip \
+    && mkdir -m 0700 /data && chown 10001:10001 /data
 COPY musicflow ./musicflow
 ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
 USER 10001:10001
