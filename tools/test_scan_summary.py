@@ -21,7 +21,8 @@ class ScanSummaryTests(unittest.TestCase):
             finding("CVE-3", "HIGH"), finding("CVE-4", "LOW")))
         self.assertIn("1 CRITICAL, 2 HIGH, 0 MEDIUM, 1 LOW, 0 UNKNOWN", total)
         self.assertEqual(details, ["example 1.0: CVE-1 HIGH fixed in 1.1, "
-                                   "CVE-2 CRITICAL will_not_fix, CVE-3 HIGH no fix listed"])
+                                   "CVE-2 CRITICAL will_not_fix, CVE-3 HIGH no fix listed, "
+                                   "CVE-4 LOW no fix listed"])
 
     def test_clean_scan_has_zero_counts(self):
         total, details = summarize("gateway", report())

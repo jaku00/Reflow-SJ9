@@ -6,12 +6,12 @@
 
 The NAS needs internet access to pull both images from ghcr.io. Neither service publishes a port. The mock speaker and gateway share an isolated loopback network. There is no browser address or audible playback for this check.
 
-The gateway and check tags track the latest published build. For a repeatable pair use gateway-<commit> and check-<commit> with the same full Git commit SHA. Review the [build runs](https://github.com/jaku00/Reflow-SJ9/actions/workflows/images.yml) for results. Image vulnerability scanning and physical SJ9 testing remain outstanding.
+The gateway and check tags track the latest published build. For a repeatable pair use gateway-<commit> and check-<commit> with the same full Git commit SHA. Review the [build runs](https://github.com/jaku00/Reflow-SJ9/actions/workflows/images.yml) for results. Each run lists its vulnerability scan results. Physical SJ9 testing remains outstanding.
 
 ## Optional local build from the test ZIP
 
 
-Use this disposable project only for validation. It requires Container Manager with Compose support for service_healthy and shared service networking. The build uses a digest-pinned Python 3.12 slim Trixie image. GitHub Actions scans both images before publishing.
+Use this disposable project only for validation. It requires Container Manager with Compose support for service_healthy and shared service networking. The build uses a digest-pinned Python 3.12 Alpine image. GitHub Actions scans both images before publishing.
 
 1. Extract the entire archive into a new empty folder such as /volume1/docker/reflow-sj9-check. Check that Dockerfile, docker-compose.yml, musicflow and check are directly inside the folder. Keep .dockerignore too.
 2. In Container Manager open Project, choose Create and name it reflow-sj9-check. Select the extracted folder and use the included docker-compose.yml. Leave Web Station disabled. Build and start the project. No ports, NAS shares or elevated privileges are needed.

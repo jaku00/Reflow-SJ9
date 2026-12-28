@@ -9,7 +9,7 @@ SEVERITIES = ("CRITICAL", "HIGH", "MEDIUM", "LOW", "UNKNOWN")
 
 
 def summarize(label, report):
-    """Return a one-line count and detail lines for high and critical packages."""
+    """Return a one-line count and detail lines for every affected package."""
     results = report.get("Results") or []
     if not any(result.get("Class") == "os-pkgs" for result in results):
         # Zero findings mean nothing when the scanner did not recognize the OS.
@@ -18,8 +18,7 @@ def summarize(label, report):
     for result in results:
         for item in result.get("Vulnerabilities") or []:
             counts[item["Severity"]] += 1
-            if item["Severity"] in ("CRITICAL", "HIGH"):
-                packages[item["PkgName"], item["InstalledVersion"]].append(item)
+            packages[item["PkgName"], item["InstalledVersion"]].append(item)
     system = (report.get("Metadata") or {}).get("OS") or {}
     total = (f"{label} ({system.get('Family', 'unknown')} {system.get('Name', '')}): "
              + ", ".join(f"{counts[name]} {name}" for name in SEVERITIES))
