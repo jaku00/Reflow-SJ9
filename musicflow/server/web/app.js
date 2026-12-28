@@ -132,12 +132,13 @@ async function api(path, body) {
   if (!res.ok) throw Object.assign(new Error(data.error || res.statusText), { status: res.status });
   return data;
 }
-async function cmd(action, value) {
+async function cmd(action, value, name) {
   if (!current) { bulle("No speaker selected"); return false; }
   const lecture = action === "play_relay" || action === "play_url";
-  if (lecture) playbackStarted();
+  if (lecture) playbackStarted(action, name);
   try {
-    const state = await api(`speakers/${encodeURIComponent(current)}/${action}`, { value });
+    const state = await api(`speakers/${encodeURIComponent(current)}/${action}`, name ? { value, name } : { value });
+    if (["stop", "function", "previous", "next"].includes(action)) nowPlaying = null;
     if (state && state.id) update(state);
     if (lecture || action === "stop" || action === "function") playbackSettled();
     return true;
@@ -190,7 +191,9 @@ function renderDiagnosis() {
     el.hidden = !value;
   }
 }
-function playbackStarted() {
+function playbackStarted(action, name) {
+  nowPlaying = { path: action === "play_url" ? "direct" : "relay", station: name || null };
+  render();
   pollId++;
   commandError = "";
   relayWasActive = null;
@@ -200,7 +203,7 @@ function playbackStarted() {
 function playbackSettled(error = "") {
   commandError = error;
   relayWasActive = null;
-  if (error) relayInfo = null; // otherwise keep the pending state until the next reply
+  if (error) { relayInfo = nowPlaying = null; render(); } // otherwise keep the pending state until the next reply
   renderDiagnosis();
   return pollRelay();
 }
@@ -210,12 +213,46 @@ async function pollRelay() {
     const info = await api("info");
     if (id !== pollId) return;
     relayInfo = info.relay;
+    const now = info.now_playing || null;
+    if (JSON.stringify(now) !== JSON.stringify(nowPlaying)) { nowPlaying = now; render(); }
     if (relayInfo.active && relayWasActive === false) commandError = "";
     relayWasActive = !!relayInfo.active;
     renderDiagnosis();
     if (!$("radio-card").hidden) describeRelay(info);
   } catch (e) { /* the event stream reports a lost gateway */ }
 }
+
+/* ================================================================== station, track and stream format
+   Station text is untrusted: only ever assign it to textContent. */
+let nowPlaying = null; // now_playing from /api/info, null without a station session
+function describeNow(now, s) {
+  const none = { radio: false, summary: "" };
+  if (!now || !s?.online) return none;
+  const assistant = now.path === "music_assistant", direct = now.path === "direct", q = now.quality || {};
+  const from = { reported: assistant ? "reported by Music Assistant" : "reported by the station",
+    detected: "read from the audio", estimated: "estimated from the audio" };
+  const formats = {
+    codec: v => v, bitrate: v => v + " kbps",
+    channels: v => ({ 1: "Mono", 2: "Stereo" })[v] || v + " channels", sample_rate: v => v / 1000 + " kHz" };
+  const text = key => q[key] ? (q[key].origin === "estimated" ? "~" : "") + formats[key](q[key].value) : "";
+  const detail = key => q[key] ? text(key) + " · " + from[q[key].origin] : "Unknown";
+  const known = ["codec", "bitrate", "channels"].map(text).filter(Boolean).join(" · ");
+  return {
+    radio: !assistant && (!direct || !!now.station),
+    station: now.station || "Internet radio",
+    title: now.title || "Live broadcast",
+    subtitle: now.title ? now.artist || "" : direct ? "Track details need relay playback" : "No track details from station",
+    summary: !known ? "Stream details" : assistant ? "Relay: " + known : known,
+    details: { codec: detail("codec"), bitrate: detail("bitrate"), channels: detail("channels"), "sample-rate": detail("sample_rate"),
+      source: assistant ? "Format Music Assistant sends to the gateway. The original source quality is unknown."
+        : direct ? "The speaker opens the station itself. The gateway cannot see the format."
+        : "Station stream, forwarded without conversion." },
+  };
+}
+function initials(name) {
+  return name.split(/[^\p{L}\p{N}]+/u).filter(Boolean).slice(0, 2).map(word => [...word][0]).join("").toUpperCase();
+}
+const tint = name => [...name].reduce((hash, c) => (hash * 31 + c.codePointAt(0)) % 9973, 0) % 4;
 function limite(fn, ms = 150) {
   let last = 0, timer = null, attente;
   return (v) => {
@@ -248,7 +285,10 @@ function connecter() {
   };
 }
 function update(state) {
+  const before = speakers.get(state.id);
   speakers.set(state.id, state);
+  // The gateway decides whether a station session still applies after such a change.
+  if (before && (before.online !== state.online || before.function !== state.function || before.play?.state !== state.play?.state)) pollRelay();
   if (preferred && speakers.has(preferred)) current = preferred;
   else if (!current || !speakers.has(current)) current = state.id;
   renderEnceintes();
@@ -297,19 +337,30 @@ function render() {
   const play = s.online ? s.play || {} : {state: "offline"};
   const joue = ["playing", "buffering", "reconnecting"].includes(play.state);
   const source = nomSource(s.function);
-  $("title").textContent = play.title || play.app || source;
+  const now = describeNow(nowPlaying, s);
+  $("title").textContent = now.radio ? now.title : play.title || play.app || source;
   const labels = {
     offline: s.recovering ? "Offline · reconnecting…" : "Offline",
     reconnecting: "Reconnecting…", buffering: "buffering…", paused: "paused",
     stopped: "stopped", error: "Playback error"
   };
   const details = [play.artist, play.album].filter(Boolean).join(" — ");
-  $("subtitle").textContent = labels[play.state] || details || play.state || "";
+  $("subtitle").textContent = labels[play.state] || (now.radio ? now.subtitle : details || play.state) || "";
   const poch = $("artwork");
   const image = false; // no speaker-supplied external artwork requests
   poch.classList.toggle("avec-image", image);
   poch.classList.toggle("en-lecture", joue);
   poch.style.backgroundImage = "";
+  poch.classList.toggle("radio", now.radio);
+  $("title").parentNode.classList.toggle("radio", now.radio);
+  $("station").hidden = !now.radio;
+  $("live-badge").hidden = !now.radio || play.state !== "playing";
+  $("station").textContent = now.radio ? now.station : "";
+  $("initials").textContent = now.radio ? initials(now.station) : "";
+  if (now.radio) poch.dataset.teinte = tint(now.station);
+  $("stream-details").hidden = !now.summary;
+  $("stream-summary").textContent = now.summary;
+  for (const [key, value] of Object.entries(now.details || {})) $("stream-" + key).textContent = value;
   $("art-glyph").setAttribute("href", icone(s.function));
   $("pp-glyph").setAttribute("href", joue ? "#i-pause" : "#i-play");
   $("playpause").setAttribute("aria-label", joue ? "Pause" : "Play");
@@ -470,9 +521,11 @@ function validStream(value) {
     return value.length <= 4096 && !/\s/.test(value) && ["http:", "https:"].includes(u.protocol) && !u.username && !u.password;
   } catch (_) { return false; }
 }
-async function playStation(url) {
+async function playStation(url, name = "") {
   if (!validStream(url)) { bulle("Enter a direct HTTP(S) stream URL"); return; }
-  if (await cmd($("relay-mode").checked ? "play_relay" : "play_url", url)) {
+  const relay = $("relay-mode").checked;
+  // The gateway never sees a direct stream, so name it here when the user gave no name.
+  if (await cmd(relay ? "play_relay" : "play_url", url, name || (relay ? "" : new URL(url).hostname.slice(0, 80)))) {
     bulle("Playback command sent to speaker");
   }
 }
@@ -559,7 +612,7 @@ function renderStations(stations) {
   if (!stations.length) list.textContent = "No shared favorites yet.";
   for (const station of stations) {
     const row = document.createElement("div"); row.className = "ligne";
-    const play = stationButton("▶ " + station.name, () => playStation(station.url));
+    const play = stationButton("▶ " + station.name, () => playStation(station.url, station.name));
     const edit = stationButton("Edit", () => stationForm(station));
     const remove = stationButton("Delete", () => {
       if (confirm("Delete “" + station.name + "” for everyone on this gateway?")) {
@@ -591,7 +644,7 @@ async function loadStations(action, data) {
 }
 $("refresh-stations").onclick = () => loadStations();
 $("cancel-station").onclick = () => stationForm();
-$("play-station").onclick = () => playStation($("url").value.trim());
+$("play-station").onclick = () => playStation($("url").value.trim(), $("station-name").value.trim());
 $("url-form").onsubmit = e => e.preventDefault();
 $("save-station").onclick = () => {
   if (stationBusy) return;

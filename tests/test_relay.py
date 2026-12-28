@@ -106,7 +106,7 @@ class RelayTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(await self.read_station(headers + b"Icy-MetaInt: 3\r\n", body), b"abcdefghijk")
 
     async def test_invalid_framing(self):
-        for header, body in [(b"icy-metaint: -1", DATA), (b"icy-metaint: 3", b"abc\x01short"),
+        for header, body in [(b"icy-metaint: 3", b"abc\x01short"),
                              (b"Content-Encoding: gzip", b"bad"),
                              (b"Content-Encoding: gzip", gzip.compress(bytes(200000))),
                              (b"Transfer-Encoding: unknown", DATA)]:

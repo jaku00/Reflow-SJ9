@@ -65,6 +65,24 @@ Check on the SJ9, with a listener confirming sound separately:
 4. Select another input on the remote right after starting a station. Within
    about 45 seconds the status reports that no audio was requested.
 
+## Station, track and quality (simulated, pending device validation)
+
+Issue #23 adds the station name, ICY track and stream format to the Playback
+card. The [README](../README.md#station-track-and-stream-quality) lists what
+direct, relay and Music Assistant playback can supply. Tests use synthetic
+stations and a mock speaker only. Check on the SJ9, with a listener:
+
+1. Play a relay station that sends titles for at least two songs. Confirm clear
+   sound, and note how far the title change is ahead of the sound.
+2. Play MP3, AAC and AAC+ stations. Compare the badge with the published format.
+3. Switch stations, stop, and select another input on the remote. The old
+   station and track must disappear within a few seconds.
+4. Disconnect Ethernet for 20 seconds. The card must clear while offline and
+   return to the station if playback recovers.
+5. Play a favorite directly and one Music Assistant track. The card compares
+   the URI reported by the speaker with the one sent. If the direct station
+   disappears after ten seconds, record how the SJ9 changes that URI.
+
 ## Android client path
 
 Use the configured LAN gateway on port 8085. Read GET /api/speakers,
