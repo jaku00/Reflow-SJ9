@@ -38,7 +38,78 @@ function playback(s) {
   vm.runInNewContext(src.slice(src.indexOf("// lecture"), src.indexOf('const poch =')), ui);
   return $("subtitle").textContent;
 }
+async function diagnostics() {
+  const online = {id: "x", online: true, function: 0, play: {state: "stopped"}};
+  let info = {relay: {active: false, state: "stopped"}}, failure = null, bubble = "", during = "";
+  const ui = {$, bulle: text => { bubble = text; }, update() {}, describeRelay() {}, encodeURIComponent,
+    current: "x", speakers: new Map([["x", online]]),
+    api: async path => {
+      if (path === "info") return info;
+      during = $("transfer-status").textContent;
+      if (failure) throw failure;
+      return {};
+    }};
+  const start = src.indexOf("async function cmd("), end = src.indexOf("function limite(");
+  assert(start > 0 && end > start);
+  vm.runInNewContext(src.slice(start, end), ui);
+  const status = () => $("transfer-status").textContent, error = () => $("playback-error").textContent;
+  const relay = (state, more = {}) => ({active: true, state, sent: 0, clients: 0, error: null, ...more});
+  const show = (r, s = online) => ui.diagnose(r, s, "");
+  $("radio-card").hidden = true;
+
+  assert.match(show(relay("connecting")).text, /^Connecting/);
+  assert.match(show(relay("connecting", {error: "Lost"})).text, /retrying/);
+  assert.equal(show(relay("connecting", {error: "Lost"})).error, "Lost");
+  assert.match(show(relay("buffering")).text, /waiting for the speaker/);
+  assert.match(show(relay("transferring", {sent: 9})).text, /does not confirm audible sound/);
+  assert.equal(show(relay("buffering", {sent: 9})).text, "Stopped");
+  const playing = {...online, play: {state: "playing"}};
+  assert.match(show(relay("buffering", {sent: 9}), playing).text, /not reading/);
+  assert.match(show({active: false, state: "stopped"}, playing).text, /cannot observe/);
+  assert.equal(show({active: false, state: "failed", error: "Broken"}).text, "Failed");
+  assert.equal(show({active: false, state: "failed", error: "Broken"}).error, "Broken");
+  assert.equal(show({active: false, state: "stopped"}).text, "Stopped");
+  assert.equal(show({active: false}, {...playing, function: 6}).text, "");
+  assert.equal(show(relay("transferring"), {...online, online: false}).text, "");
+  assert.equal(ui.diagnose(null, undefined, "").text, "");
+  const broken = show(relay("transferring"), {...online, play: {state: "error"}});
+  assert.equal(broken.text, "Failed");
+  assert.match(broken.error, /playback error/);
+
+  // A rejected command stays visible, even with "unreachable" in a station error.
+  failure = Object.assign(new Error("Station unreachable"), {status: 502});
+  assert.equal(await ui.cmd("play_relay", "u"), false);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.match(during, /^Connecting/);
+  assert.equal(bubble, "Error: Station unreachable");
+  assert.equal(status(), "Failed");
+  assert.equal(error(), "Station unreachable");
+  assert.equal($("playback-error").hidden, false);
+  // A failed volume command must not replace it. A successful retry clears it.
+  failure = Object.assign(new Error("Speaker unreachable or offline"), {status: 503});
+  await ui.cmd("volume", 5);
+  assert.equal(bubble, "Speaker offline");
+  assert.equal(error(), "Station unreachable");
+  failure = null;
+  info = {relay: relay("buffering")};
+  assert.equal(await ui.cmd("play_relay", "u"), true);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.match(status(), /^Buffering/);
+  assert.equal(error(), "");
+  assert.equal($("playback-error").hidden, true);
+  // An error here also clears when another client starts a station.
+  info = {relay: {active: false, state: "stopped"}};
+  failure = Object.assign(new Error("Blocked"), {status: 502});
+  await ui.cmd("play_relay", "u");
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(error(), "Blocked");
+  info = {relay: relay("transferring", {sent: 9})};
+  await ui.pollRelay();
+  assert.equal(error(), "");
+  assert.match(status(), /^Audio transfer/);
+}
 async function test() {
+  await diagnostics();
   const speaker = {online: false, play: {state: "playing", title: "Old station"}};
   assert.equal(playback(speaker), "Offline");
   speaker.recovering = true;
@@ -101,6 +172,6 @@ async function test() {
   $("search-name").value = "";
   await $("search-radio").onclick();
   assert.match(results.children[0].textContent, /Country FM/);
-  console.log("PASS discovery, favorites controls and gateway version");
+  console.log("PASS playback diagnostics, discovery, favorites controls and gateway version");
 }
 test().catch(error => { console.error(error); process.exitCode = 1; });

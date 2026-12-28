@@ -42,9 +42,25 @@ After a short speaker disconnect, Reflow can retry the same live radio
 relay once within 40 seconds. Stop cancels recovery. If the relay expires,
 select the station again. See [SJ9 device checks](docs/sj9-playback.md).
 
-Open **Online services**. **Relay audio through gateway** starts checked and applies to pasted URLs and favorites. Uncheck for direct playback. Relay mode does not change volume. Reopen the panel for a snapshot of transferred bytes and retries. The POST play_relay action accepts the same JSON as play_url. Stop ends the session and invalidates the URL.
+Open **Online services**. **Relay audio through gateway** starts checked and applies to pasted URLs and favorites. Uncheck for direct playback. Relay mode does not change volume. While the panel is open it shows transferred bytes and retries. The POST play_relay action accepts the same JSON as play_url. Stop ends the session and invalidates the URL.
 
 The relay forwards audio without transcoding. Gateway 1.6.6 handles absent or zero ICY metadata intervals and strips interleaved metadata from positive intervals. It accepts identity, gzip and deflate HTTP bodies with bounded decompression. AAC and AAC+ require speaker decoder support. Saving a favorite does not contact the station or bypass playback checks.
+
+### Playback status and errors
+
+The Playback card separates an accepted command from audio reaching the speaker:
+
+| Status | Evidence |
+| --- | --- |
+| Connecting | The gateway is opening the station, or retrying after a disconnection |
+| Buffering | The gateway has station audio, but the speaker is not reading it now |
+| Audio transfer | The gateway recently sent audio bytes to the speaker |
+| Stopped | No relay session, or it ended without an error |
+| Failed | The gateway or the speaker reported an error, shown below the status |
+
+Audio transfer never proves audible sound. In direct mode the gateway sees only what the speaker reports, so it cannot show audio transfer. Errors cover blocked destinations, DNS, TLS, HTTP responses, unsupported formats and a speaker that never requests audio. They leave out the station URL, its query string and the temporary session URL. A successful retry clears the error.
+
+In /api/info, `relay.state` is `connecting`, `buffering`, `transferring`, `stopped` or `failed`. `relay.error` is text for people and can change. `relay.error_code` is `destination`, `dns`, `tls`, `connection`, `timeout`, `http`, `format`, `response` or `speaker`. A rejected play_relay command returns HTTP 502 with `error` and the same `code`, or `stopped` if another command replaced it.
 
 ### Shared favorites
 
