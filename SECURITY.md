@@ -31,7 +31,7 @@ Trivy 0.77.0 scanned the published 1.6.4 images and the replacement images in [t
 | 1.6.4, Debian 13.8 | 0 | 53 | 88 | 69 | 29 |
 | Alpine 3.25.1 with pinned updates | 0 | 0 | 0 | 0 | 0 |
 
-None of the 53 high findings had a Debian fix, and the pinned Debian base was already the latest. They cover 13 distinct CVEs, repeated across packages built from the same source.
+None of the 53 high findings had a Debian fix, and the pinned Debian base was already the latest. They cover 16 distinct CVEs, repeated across packages built from the same source.
 
 | Source | High findings | CVEs | Runtime relevance in 1.6.4 | Now |
 | --- | --- | --- | --- | --- |
