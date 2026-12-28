@@ -1,5 +1,6 @@
 """Speaker monitoring and slow audio readers, against simulated devices on loopback."""
 import asyncio
+import contextlib
 import socket
 import unittest
 from unittest.mock import Mock, patch
@@ -39,7 +40,8 @@ class MonitorTests(unittest.IsolatedAsyncioTestCase):
         await self.until(lambda: self.speaker.state["online"])
 
     async def until(self, condition):
-        async with asyncio.timeout(3):
+        # A link lost during a query is noticed after the client's four-second timeout.
+        async with asyncio.timeout(10):
             while not condition():
                 await self.sleep(0.01)
 
@@ -104,6 +106,120 @@ class MonitorTests(unittest.IsolatedAsyncioTestCase):
             await self.polls(3)
             self.assertEqual(len(plays()), count)
             self.assertEqual(len(set(plays())), 1)
+
+    @contextlib.asynccontextmanager
+    async def lingering(self):
+        """Reconnect while the relay still counts the client from before the outage."""
+        from musicflow.server.http import HttpServer
+        from tests.test_relay import DATA, HOSTS, URL
+
+        async def source(url, hosts):
+            yield relay.FORMATS["audio/mpeg"], DATA
+            await asyncio.Event().wait()
+
+        self.fake.state["playing"] = 0
+        await self.begin()
+        server = HttpServer(None)
+        server.relay_hosts = HOSTS
+        with patch.object(relay, "source", source):
+            await server._command(self.speaker, "play_relay", URL)
+            self.addCleanup(server.relay.close)
+            await self.until(lambda: len(self.plays()) == 1)
+            server.relay.sent, server.relay.clients = 4096, 1
+            self.fake.state["playing"] = 2
+            await self.drop()
+            self.assertTrue(self.speaker.state["recovering"])
+            await self.until(lambda: self.speaker.state["online"])
+            await self.polls(2)
+            self.assertEqual(len(self.plays()), 1)
+            self.assertTrue(self.speaker.state["recovering"])  # still waiting for the old client
+            yield server
+            self.assertFalse(self.speaker.state["recovering"])
+            sent = {m["msg"] for m in self.fake.received}
+            self.assertFalse(sent & {"VOLUME_SETTING", "VOLUME_UP", "VOLUME_DOWN", "MUTE_SET"})
+
+    def plays(self):
+        return [m["data"]["item"]["uri"] for m in self.fake.received if m["msg"] == "LOCAL_PLAY_URL"]
+
+    async def drop(self):
+        for writer in list(self.fake._writers):
+            writer.close()
+        await self.until(lambda: not self.speaker.state["online"])
+
+    async def settle(self, count):
+        """The outcome must hold after the old client is gone and more polls have passed."""
+        await self.polls(3)
+        self.assertEqual(len(self.plays()), count)
+        self.assertEqual(len(set(self.plays())), 1)
+
+    async def test_replay_once_after_late_client_closes(self):
+        async with self.lingering() as server:
+            server.relay.clients = 0
+            await self.until(lambda: len(self.plays()) == 2)
+            await self.settle(2)
+
+    async def test_second_drop_keeps_the_original_window(self):
+        async with self.lingering() as server:
+            deadline = self.speaker._pending[2]
+            await self.drop()
+            await self.until(lambda: self.speaker.state["online"])
+            self.assertEqual(self.speaker._pending[2], deadline)
+            server.relay.clients = 0
+            await self.until(lambda: len(self.plays()) == 2)
+            await self.settle(2)
+
+    async def test_client_that_never_disconnects_expires(self):
+        async with self.lingering() as server:
+            self.speaker._pending = (*self.speaker._pending[:2], 0)
+            await self.until(lambda: not self.speaker.state["recovering"])
+            server.relay.clients = 0
+            await self.settle(1)
+
+    async def test_commands_cancel_while_waiting(self):
+        for action in ("stop", "pause"):
+            with self.subTest(action=action):
+                async with self.lingering() as server:
+                    old = server.relay
+                    await server._command(self.speaker, action, None)
+                    self.assertFalse(self.speaker.state["recovering"])
+                    old.clients = 0
+                    await self.settle(1)
+                await self.speaker.stop()
+                self.fake.received.clear()
+                self.speaker = Speaker(Mock(), "127.0.0.1", 19771, None)
+
+    async def test_new_session_cancels_while_waiting(self):
+        async with self.lingering() as server:
+            old = server.relay
+            await server._command(self.speaker, "play_url", "http://radio.example/direct.mp3")
+            old.clients = 0
+            await self.polls(3)
+            self.assertEqual(len(self.plays()), 2)
+            self.assertEqual(self.plays()[1], "http://radio.example/direct.mp3")
+
+    async def test_power_off_cancels_while_waiting(self):
+        async with self.lingering() as server:
+            for writer in self.fake._writers:
+                self.fake._reply(writer, "POWER_OFF", {})
+            await self.until(lambda: not self.speaker.state["recovering"])
+            server.relay.clients = 0
+            await self.until(lambda: self.speaker.state["online"])
+            await self.settle(1)
+
+    async def test_speaker_changes_cancel_while_waiting(self):
+        # The gateway learns about these only from its own refresh before a replay.
+        for changes in ({"vol": 60}, {"mute": True}, {"function": 3}, {"playing": 0}, {"playing": 1}):
+            with self.subTest(changes=changes):
+                before = dict(self.fake.state)
+                async with self.lingering() as server:
+                    self.fake.state.update(changes)
+                    server.relay.clients = 0
+                    await self.until(lambda: not self.speaker.state["recovering"])
+                    await self.settle(1)
+                await self.speaker.stop()
+                self.fake.received.clear()
+                self.fake.state = before
+                self.speaker = Speaker(Mock(), "127.0.0.1", 19771, None)
 
     async def test_online_again_after_power_off_on_same_connection(self):
         await self.begin()

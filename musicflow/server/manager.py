@@ -47,6 +47,7 @@ class Speaker:
             "network": p.NETWORK_TYPES.get(info.network, "") if info else "",
         }
         self._station = None
+        self._pending = None  # (station session, volume, deadline) of an interrupted relay
         self.play_uri = None
         self._task = None
 
@@ -57,8 +58,10 @@ class Speaker:
     @station.setter
     def station(self, session):
         self._station = session
-        if session is None and self.state.get("recovering"):
-            self._set(recovering=False)
+        if session is None:
+            self._pending = None
+            if self.state.get("recovering"):
+                self._set(recovering=False)
 
     # ------------------------------------------------------------ lifecycle
     def start(self):
@@ -72,7 +75,6 @@ class Speaker:
             await self.client.close()
 
     async def _run(self):
-        pending = None
         delay = 2
         while True:
             try:
@@ -81,17 +83,7 @@ class Speaker:
                 self.client.add_listener(self._on_message)
                 await self._refresh_all()
                 self._set(online=True)
-                if pending:
-                    session, volume, deadline = pending
-                    pending = None
-                    relay, url = session
-                    if (self.station is session and not relay.closed and not relay.clients
-                            and time.monotonic() < deadline and self.state["volume"] == volume
-                            and not self.state["muted"] and self.state["function"] == 0
-                            and self.state["play"].get("state") == "stopped"
-                            and self.play_uri in (None, "", url)):
-                        self._set(play={"state": "reconnecting"})
-                        await asyncio.wait_for(self.client.play_url(url), 4)
+                await self._recover(fresh=True)
                 delay = 2
                 missed = 0
                 n = 0
@@ -115,6 +107,7 @@ class Speaker:
                             self._set(online=True)  # POWER_OFF can leave the connection open
                     if n % 30 == 0:
                         await self._safe(self._refresh_info)
+                    await self._recover()
             except asyncio.CancelledError:
                 raise
             except (OSError, ConnectionError, asyncio.TimeoutError) as e:
@@ -124,20 +117,60 @@ class Speaker:
             finally:
                 if self.client:
                     await self.client.close()
-            if self.state["online"]:
-                pending = None
+            # An attempt still waiting for the old client keeps its original deadline.
+            if self.state["online"] and not self._pending:
                 if self.station:
                     relay, url = self.station
                     if (not relay.closed and relay.sent and self.state["function"] == 0
                             and self.play_uri in (None, "", url)
                             and self.state["play"].get("state") == "playing"):
-                        pending = self.station, self.state["volume"], time.monotonic() + 40
-            if pending and (self.station is not pending[0] or pending[0][0].closed
-                            or time.monotonic() >= pending[2]):
-                pending = None
-            self._set(online=False, recovering=bool(pending))
+                        self._pending = self.station, self.state["volume"], time.monotonic() + 40
+            if self._pending and self._expired():
+                self._pending = None
+            self._set(online=False, recovering=bool(self._pending))
             await asyncio.sleep(delay)
             delay = min(delay * 2, 30)
+
+    # ------------------------------------------------------------ recovery
+    def _expired(self):
+        session, _, deadline = self._pending
+        return self.station is not session or session[0].closed or time.monotonic() >= deadline
+
+    def _recovery(self):
+        """Decide on the pending replay from the known state: "replay", "wait" or "cancel"."""
+        (relay, url), volume, _ = self._pending
+        play = self.state["play"].get("state")
+        if (self._expired() or self.state["volume"] != volume or self.state["muted"]
+                or self.state["function"] != 0 or self.play_uri not in (None, "", url)
+                or play not in ("stopped", "offline")):
+            return "cancel"
+        # The audio connection from before the outage can close later than the speaker
+        # returns. "offline" here means no playback reply since the reconnect.
+        return "wait" if relay.clients or play == "offline" else "replay"
+
+    async def _recover(self, fresh=False):
+        """Replay an interrupted station at most once, when its old client is gone."""
+        if not self._pending:
+            return
+        if not fresh and self._recovery() == "replay":
+            try:  # polling can lag behind the speaker, so confirm just before replaying
+                await self._refresh_info()
+                await self._refresh_play()
+            except (asyncio.TimeoutError, *_BAD_REPLY):
+                return
+            if not self._pending:  # stopped or replaced meanwhile
+                return
+        verdict = self._recovery()
+        if verdict == "wait":
+            self._set(recovering=True)
+            return
+        url = self._pending[0][1]
+        self._pending = None
+        if verdict == "cancel":
+            self._set(recovering=False)
+            return
+        self._set(play={"state": "reconnecting"}, recovering=False)
+        await asyncio.wait_for(self.client.play_url(url), 4)
 
     async def _safe(self, fn):
         try:
@@ -147,8 +180,6 @@ class Speaker:
 
     # ------------------------------------------------------------ state
     def _set(self, **changes):
-        if changes.get("online"):
-            changes["recovering"] = False
         if changes.get("online") is False:
             changes["play"] = {"state": "offline"}
             self.play_uri = None

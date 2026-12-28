@@ -39,7 +39,8 @@ Original license is retained. The source archive identifier was recorded, not in
 Use the [single-container setup](#single-container-setup) below. Keep the service on a trusted LAN only.
 
 After a short speaker disconnect, Reflow can retry the same live radio
-relay once within 40 seconds. Stop cancels recovery. If the relay expires,
+relay once within 40 seconds. It waits for the old audio connection to
+close first. Stop cancels recovery. If the relay expires,
 select the station again. See [SJ9 device checks](docs/sj9-playback.md).
 
 Open **Online services**. **Relay audio through gateway** starts checked and applies to pasted URLs and favorites. Uncheck for direct playback. Relay mode does not change volume. While the panel is open it shows transferred bytes and retries. The POST play_relay action accepts the same JSON as play_url. Stop ends the session and invalidates the URL.

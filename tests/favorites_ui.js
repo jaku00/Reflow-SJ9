@@ -71,6 +71,7 @@ async function diagnostics() {
   assert.equal(show({active: false, state: "stopped"}).text, "Stopped");
   assert.equal(show({active: false}, {...playing, function: 6}).text, "");
   assert.equal(show(relay("transferring"), {...online, online: false}).text, "");
+  assert.match(show(relay("transferring"), {...online, recovering: true}).text, /waiting to resume/);
   assert.equal(ui.diagnose(null, undefined, "").text, "");
   const broken = show(relay("transferring"), {...online, play: {state: "error"}});
   assert.equal(broken.text, "Failed");
@@ -115,6 +116,10 @@ async function test() {
   speaker.recovering = true;
   assert.equal(playback(speaker), "Offline · reconnecting…");
   speaker.online = true;
+  speaker.play.state = "stopped";
+  assert.equal(playback(speaker), "Reconnecting…");
+  speaker.recovering = false;
+  assert.equal(playback(speaker), "stopped");
   speaker.play.state = "buffering";
   assert.equal(playback(speaker), "buffering…");
   speaker.play.state = "error";
