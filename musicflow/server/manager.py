@@ -46,8 +46,19 @@ class Speaker:
             "eq": {}, "led": info.led if info else True, "play": {}, "sleep": 0,
             "network": p.NETWORK_TYPES.get(info.network, "") if info else "",
         }
+        self._station = None
         self.play_uri = None
         self._task = None
+
+    @property
+    def station(self):
+        return self._station
+
+    @station.setter
+    def station(self, session):
+        self._station = session
+        if session is None and self.state.get("recovering"):
+            self._set(recovering=False)
 
     # ------------------------------------------------------------ lifecycle
     def start(self):
@@ -61,6 +72,7 @@ class Speaker:
             await self.client.close()
 
     async def _run(self):
+        pending = None
         delay = 2
         while True:
             try:
@@ -69,6 +81,17 @@ class Speaker:
                 self.client.add_listener(self._on_message)
                 await self._refresh_all()
                 self._set(online=True)
+                if pending:
+                    session, volume, deadline = pending
+                    pending = None
+                    relay, url = session
+                    if (self.station is session and not relay.closed and not relay.clients
+                            and time.monotonic() < deadline and self.state["volume"] == volume
+                            and not self.state["muted"] and self.state["function"] == 0
+                            and self.state["play"].get("state") == "stopped"
+                            and self.play_uri in (None, "", url)):
+                        self._set(play={"state": "reconnecting"})
+                        await asyncio.wait_for(self.client.play_url(url), 4)
                 delay = 2
                 missed = 0
                 n = 0
@@ -101,7 +124,18 @@ class Speaker:
             finally:
                 if self.client:
                     await self.client.close()
-            self._set(online=False)
+            if self.state["online"]:
+                pending = None
+                if self.station:
+                    relay, url = self.station
+                    if (not relay.closed and relay.sent and self.state["function"] == 0
+                            and self.play_uri in (None, "", url)
+                            and self.state["play"].get("state") == "playing"):
+                        pending = self.station, self.state["volume"], time.monotonic() + 40
+            if pending and (self.station is not pending[0] or pending[0][0].closed
+                            or time.monotonic() >= pending[2]):
+                pending = None
+            self._set(online=False, recovering=bool(pending))
             await asyncio.sleep(delay)
             delay = min(delay * 2, 30)
 
@@ -113,6 +147,11 @@ class Speaker:
 
     # ------------------------------------------------------------ state
     def _set(self, **changes):
+        if changes.get("online"):
+            changes["recovering"] = False
+        if changes.get("online") is False:
+            changes["play"] = {"state": "offline"}
+            self.play_uri = None
         changed = {k: v for k, v in changes.items() if self.state.get(k) != v}
         if changed:
             self.state.update(changed)
@@ -135,6 +174,8 @@ class Speaker:
 
     async def _refresh_play(self):
         d = _data(await self.client.play_info())
+        if "playing" not in d:
+            raise ValueError("Missing playback state")
         self.play_uri = d.get("uri")
         self._set(play=_play(d))
 
@@ -153,7 +194,7 @@ class Speaker:
             self._set(muted=bool(d.get("mute")))
         elif msg in ("FUNC_INFO", "FUNC_INFO_REQ"):
             self._set(function=d.get("type", self.state["function"]))
-        elif msg in ("PLAY_INFO", "PLAY_INFO_REQ") and d:  # an empty reply is not a new state
+        elif msg in ("PLAY_INFO", "PLAY_INFO_REQ") and "playing" in d:
             self.play_uri = d.get("uri")  # private, never include the session URL in API state
             self._set(play=_play(d))
         elif msg in ("EQ_NOTI_CHG", "EQ_INFO_REQ") and d:
@@ -165,7 +206,8 @@ class Speaker:
         elif msg == "PRODUCT_INFO_UPDATE":
             asyncio.create_task(self._safe(self._refresh_info))
         elif msg == "POWER_OFF":
-            self._set(online=False)
+            self.station = None
+            self._set(online=False, recovering=False)
 
     # ------------------------------------------------------------ commands
     async def command(self, action: str, value=None):
@@ -210,7 +252,7 @@ class Speaker:
 
 def _play(d):
     state = {0: "playing", 1: "paused", 2: "stopped", 3: "stopped", 4: "buffering", 5: "error"}
-    return {"state": state.get(d.get("playing"), "stopped"), "title": d.get("title", ""),
+    return {"state": state.get(d.get("playing"), "unknown"), "title": d.get("title", ""),
             "artist": d.get("artist", ""), "album": d.get("albumtitle", ""), "art": d.get("albumart", ""),
             "duration": d.get("duration", 0), "app": d.get("c4aappname", "")}
 

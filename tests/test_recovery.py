@@ -20,6 +20,7 @@ class RecoveryTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_two_timeouts_reconnect(self):
         speaker = Speaker(Mock(), "127.0.0.1", 19751, None)
+        speaker.state["play"] = {"state": "playing"}
         speaker._refresh_all = AsyncMock()
         speaker._refresh_play = AsyncMock(side_effect=asyncio.TimeoutError)
         client = Mock(connected=True, connect=AsyncMock(), close=AsyncMock())
@@ -30,6 +31,7 @@ class RecoveryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(speaker._refresh_play.await_count, 2)
         client.close.assert_awaited()
         self.assertFalse(speaker.state["online"])
+        self.assertEqual(speaker.state["play"], {"state": "offline"})
 
     async def test_invalid_length(self):
         writer = Mock(drain=AsyncMock(), wait_closed=AsyncMock())
