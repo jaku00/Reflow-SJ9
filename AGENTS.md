@@ -8,7 +8,7 @@ This is a user-authorized custom fork of MIT-licensed Reflow 1.1.0 for an LG SJ9
 - User uses HA Music Assistant LG MusicFlow (Legacy); do not change it. No MQTT, new Spotify service, auth or HTTPS required for local prototype; never expose to WAN.
 - AirConnect may be desirable for future iPhone, but must be a separate, opt-in container. Do not include stock AirConnect binaries or restore its mutable settings API to the radio container.
 - Preserve MIT license and upstream attribution. Maintain security boundary: fixed single speaker, no subprocesses, no runtime dependency downloads, JSON commands, Host/Origin ACLs, strict validation.
-- Run `python -S -m unittest discover -v` and JS syntax checks for every relevant change. Add regression tests for newly fixed bugs. Explicitly distinguish simulated tests from device tests. Docker build and image scanning still outstanding.
+- Run `python -S -m unittest discover -v` and JS syntax checks for every relevant change. Add regression tests for newly fixed bugs. Explicitly distinguish simulated tests from device tests. The Image security workflow builds, tests and scans the Docker images on pull requests.
 - Do not commit access tokens, private stream URLs or other secrets. Use placeholders in tests.
 
 ## Agent skills

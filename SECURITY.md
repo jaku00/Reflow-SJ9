@@ -22,6 +22,35 @@ AirConnect 1.12.8: source uses unsafe unbounded string copies and externally inf
 ## Remaining risk
 The service accepts unauthenticated control requests from the allowed LAN. It is not designed for WAN or guest access. Host networking removes network namespace isolation. User-allowed URLs may cause the speaker itself to make network requests; external artwork disabled on the UI. Legacy protocol encryption uses shared static key material and is not end-to-end authentication. Physical speaker behavior not known. The default Python base is digest-pinned. GitHub Actions scans both Docker images with Trivy before publication and blocks critical findings with available fixes. Review remaining findings and refresh the digest for security updates. Local tests are not a penetration test.
 
+## Container image findings (2026-12-28)
+
+Trivy 0.77.0 scanned the published 1.6.4 images and the replacement images in [the same run](https://github.com/jaku00/Reflow-SJ9/actions/runs/52341848454). The gateway and check images gave identical counts.
+
+| Image | Critical | High | Medium | Low | Unknown |
+| --- | --- | --- | --- | --- | --- |
+| 1.6.4, Debian 13.8 | 0 | 53 | 88 | 69 | 29 |
+| Alpine 3.25.1 with pinned updates | 0 | 0 | 0 | 0 | 0 |
+
+None of the 53 high findings had a Debian fix, and the pinned Debian base was already the latest. They cover 13 distinct CVEs, repeated across packages built from the same source.
+
+| Source | High findings | CVEs | Runtime relevance in 1.6.4 | Now |
+| --- | --- | --- | --- | --- |
+| util-linux | 36 | CVE-2026-76642, 78408, 78409, 78410 | Mostly command-line tools the gateway never starts | Tools removed. libuuid remains at a version Alpine lists as fixed |
+| SQLite | 6 | CVE-2026-119373, 119374, 119379, 119586, 154739, 154740 | Gateway does not import sqlite3 | First four fixed. **154739 and 154740 have no Alpine record** |
+| ncurses | 4 | CVE-2025-69720 | Interactive terminal use only | **No Alpine record** |
+| glibc | 2 | CVE-2026-146838 | Loaded by Python. Reachability not assessed | Replaced by musl |
+| systemd libraries | 2 | CVE-2026-16742 | Not used by the gateway | Removed |
+| dpkg, libacl1, perl-base | 3 | CVE-2026-91094, CVE-2026-54369, CVE-2026-9538 | Not used by the gateway | Removed |
+
+Zero findings does not mean zero vulnerabilities:
+
+- Alpine's feed mainly lists vulnerabilities that already have a fix, while Debian also lists unfixed ones. Part of the drop reflects this difference. Treat the three CVEs without an Alpine record as unresolved.
+- Trivy does not match CPython itself, which the official image builds from source. Follow Python 3.12 security releases separately.
+- pip and ensurepip are deleted from the runtime filesystem but remain in the lower base layer.
+- The image now uses musl instead of glibc. Mock playback, favorites and hardening checks passed on GitHub's AMD64 runner. DSM, real station DNS and physical SJ9 playback have not been tested with it.
+
+Follow-up: recheck the three unresolved CVEs and refresh the base digest and package pins before each gateway release. A build that fails on an unavailable Alpine package version means a newer revision exists.
+
 ## Shared station data
 
 The gateway writes favorites.ini, its backup and temporary files under /data as UID 10001. Use an isolated directory. Prepare the dedicated folder on the host as described in [the installation guide](README.md#single-container-setup). The Compose service runs as 10001:10001 without a privileged helper. Never point it at a shared folder containing other data. The HTTP API allows every trusted LAN client to read, edit and delete these entries, including URL query strings. Use public stream URLs only. Backups contain the same information. Saving a station never changes the relay allowlist or sends a command to the speaker.

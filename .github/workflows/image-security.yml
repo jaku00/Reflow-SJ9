@@ -1,7 +1,5 @@
 name: Image security
 on:
-  push:
-    branches: [security/issue-3-docker-findings] # temporary, removed before review
   pull_request:
     paths:
       - 'musicflow/**'
