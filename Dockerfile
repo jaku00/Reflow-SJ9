@@ -6,8 +6,19 @@ WORKDIR /app
 RUN apk add --no-cache \
     apk-tools=3.0.15-r0 libapk=3.0.15-r0 \
     busybox=1.38.0-r13 busybox-binsh=1.38.0-r13 ssl_client=1.38.0-r13 \
-    krb5-libs=1.22.5-r0 \
-    sqlite-libs=3.54.1-r1
+    krb5-libs=1.22.5-r0
+# Favorites use an INI file. Delete Python's SQLite binding, then recompute the base
+# image's runtime dependency package with its own linkage scan so that apk itself
+# removes sqlite-libs as unneeded. tests/image_inventory.py checks the result.
+RUN set -eu; \
+    rm -r /usr/local/lib/python3.12/sqlite3; \
+    rm /usr/local/lib/python3.12/lib-dynload/_sqlite3.*.so; \
+    find /usr/local -type f -executable -not -name '*tkinter*' \
+        -exec scanelf --needed --nobanner --format '%n#p' '{}' ';' \
+        | tr ',' '\n' | sort -u \
+        | awk 'system("[ -e /usr/local/lib/" $1 " ]") == 0 { next } { print "so:" $1 }' \
+        | xargs -rt apk add --no-network --virtual .python-rundeps; \
+    if apk info -e sqlite-libs; then exit 1; fi
 # The gateway has no PyPI dependencies, so the runtime needs no package installer.
 RUN python -m pip uninstall --yes --root-user-action=ignore pip \
     && rm -rf /usr/local/lib/python3.12/ensurepip \

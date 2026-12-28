@@ -18,6 +18,10 @@ async def main(phase):
     assert int(status["CapEff"], 16) == 0 and int(status["NoNewPrivs"]) == 1
     # HTTPS radio relays need the image's CA certificates.
     assert ssl.create_default_context().cert_store_stats()["x509_ca"]
+    if phase == "seed":
+        Path("/data/favorites.ini").write_text(
+            "[Station1]\nname = Existing\nurl = https://radio.example/existing\n")
+        return
     server = await HttpServer(FixedSpeakerManager("127.0.0.1"), port=0).start()
     url = f"http://127.0.0.1:{server.port}/api/favorites"
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -30,11 +34,16 @@ async def main(phase):
 
     try:
         station = {"name": "Volume test", "url": "https://radio.example/test"}
-        if phase == "write":
-            assert await asyncio.to_thread(request) == []
+        expected = [station]
+        if phase in ("extend", "reread"):
+            expected.insert(0, {"name": "Existing", "url": "https://radio.example/existing"})
+        if phase in ("write", "extend"):
+            before = await asyncio.to_thread(request)
+            assert [{k: item[k] for k in station} for item in before] == expected[:-1]
             await asyncio.to_thread(request, "/add", station)
-        saved, = await asyncio.to_thread(request)
-        assert all(saved[k] == v for k, v in station.items())
+        saved = await asyncio.to_thread(request)
+        key = lambda item: item["url"]
+        assert sorted(({k: item[k] for k in station} for item in saved), key=key) == sorted(expected, key=key)
         assert Path("/data/favorites.ini.bak").is_file()
         assert "name = Volume test" in Path("/data/favorites.ini").read_text()
         print("PASS favorites volume", phase)

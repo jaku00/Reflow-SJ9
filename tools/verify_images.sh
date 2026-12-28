@@ -19,6 +19,13 @@ HEALTHCHECK NONE
 CMD ["python", "-S", "-m", "tests.synology_check"]
 EOF
 
+echo "Verify packages, files and linked modules in both images"
+for role in gateway check; do
+  # Root without capabilities can read every image path but not write to the filesystem.
+  docker run --rm -i --network none --read-only --cap-drop ALL --user 0:0 \
+    --security-opt no-new-privileges:true "$IMAGE:$role" python -IS - < tests/image_inventory.py
+done
+
 echo "Verify the exact pull-only project without LAN access"
 trap 'docker compose -f compose.pull.yml down' EXIT
 docker compose -f compose.pull.yml up --pull never --abort-on-container-exit --exit-code-from check
@@ -26,12 +33,15 @@ docker compose -f compose.pull.yml up --pull never --abort-on-container-exit --e
 echo "Verify hardening and favorites across two non-root containers"
 test "$(docker image inspect "$IMAGE:gateway" --format '{{.Config.User}}')" = 10001:10001
 docker compose -f compose.gateway.yml config --quiet
-volume=$(mktemp -d)
-docker run --rm --network none --read-only --cap-drop ALL --cap-add CHOWN --user 0:0 \
-  --security-opt no-new-privileges:true -v "$volume:/data" "$IMAGE:gateway" \
-  python -IS -c "import os; os.chown('/data', 10001, 10001)"
-for phase in write read; do
-  docker run --rm -i --network none --read-only --cap-drop ALL \
-    --security-opt no-new-privileges:true -v "$volume:/data" \
-    "$IMAGE:gateway" python -S - "$phase" < tests/volume_smoke.py
+# The first volume starts empty. The second starts with a manually written INI file.
+for phases in "write read" "seed extend reread"; do
+  volume=$(mktemp -d)
+  docker run --rm --network none --read-only --cap-drop ALL --cap-add CHOWN --user 0:0 \
+    --security-opt no-new-privileges:true -v "$volume:/data" "$IMAGE:gateway" \
+    python -IS -c "import os; os.chown('/data', 10001, 10001)"
+  for phase in $phases; do
+    docker run --rm -i --network none --read-only --cap-drop ALL \
+      --security-opt no-new-privileges:true -v "$volume:/data" \
+      "$IMAGE:gateway" python -S - "$phase" < tests/volume_smoke.py
+  done
 done

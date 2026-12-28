@@ -36,7 +36,7 @@ None of the 53 high findings had a Debian fix, and the pinned Debian base was al
 | Source | High findings | CVEs | Runtime relevance in 1.6.4 | Now |
 | --- | --- | --- | --- | --- |
 | util-linux | 36 | CVE-2026-76642, 78408, 78409, 78410 | Mostly command-line tools the gateway never starts | Tools removed. libuuid remains at a version Alpine lists as fixed |
-| SQLite | 6 | CVE-2026-119373, 119374, 119379, 119586, 154739, 154740 | Gateway does not import sqlite3 | First four fixed. **154739 and 154740 have no Alpine record** |
+| SQLite | 6 | CVE-2026-119373, 119374, 119379, 119586, 154739, 154740 | Gateway does not import sqlite3 | Removed after 1.6.6, see [SQLite removal](#sqlite-removal) |
 | ncurses | 4 | CVE-2025-69720 | Interactive terminal use only | **No Alpine record** |
 | glibc | 2 | CVE-2026-146838 | Loaded by Python. Reachability not assessed | Replaced by musl |
 | systemd libraries | 2 | CVE-2026-16742 | Not used by the gateway | Removed |
@@ -44,12 +44,23 @@ None of the 53 high findings had a Debian fix, and the pinned Debian base was al
 
 Zero findings does not mean zero vulnerabilities:
 
-- Alpine's feed mainly lists vulnerabilities that already have a fix, while Debian also lists unfixed ones. Part of the drop reflects this difference. Treat the three CVEs without an Alpine record as unresolved.
+- Alpine's feed mainly lists vulnerabilities that already have a fix, while Debian also lists unfixed ones. Part of the drop reflects this difference. Treat CVE-2025-69720 in ncurses as unresolved because it has no Alpine record. Gateway 1.6.6 also contains SQLite, where CVE-2026-154739 and CVE-2026-154740 have no Alpine record.
 - Trivy does not match CPython itself, which the official image builds from source. Follow Python 3.12 security releases separately.
 - pip and ensurepip are deleted from the runtime filesystem but remain in the lower base layer.
 - The image now uses musl instead of glibc. Mock playback, favorites and hardening checks passed on GitHub's AMD64 runner. DSM, real station DNS and physical SJ9 playback have not been tested with it.
 
-Follow-up: recheck the three unresolved CVEs and refresh the base digest and package pins before each gateway release. A build that fails on an unavailable Alpine package version means a newer revision exists.
+Follow-up: recheck unresolved CVEs and refresh the base digest and package pins before each gateway release. A build that fails on an unavailable Alpine package version means a newer revision exists.
+
+### SQLite removal
+
+Favorites use an INI file, so later builds remove SQLite. Python's optional `_sqlite3` extension was its only consumer in the 1.6.6 images. The Dockerfile deletes that extension and the `sqlite3` module, then recomputes the base image's `.python-rundeps` package with the linkage scan used by the official Python image. apk then removes sqlite-libs itself, with its dependency checks intact.
+
+[The verification run](https://github.com/jaku00/Reflow-SJ9/actions/runs/52349222738) found 37 packages in each image instead of 38, no SQLite files or links, and 77 loadable extension modules. Trivy reports zero findings for 1.6.6 and for the new images, so the counts do not show the difference. The gain is that the two SQLite CVEs no longer apply to the runtime filesystem.
+
+- `tests/image_inventory.py` runs inside both images on every image build. It fails on SQLite packages, files or links, on unsatisfied library dependencies and on extension modules that do not load. `_tkinter` is exempt because the base image omits Tcl/Tk.
+- The deleted files remain in the lower base layer, as with pip. They are absent from the running container.
+- Code in these images cannot import sqlite3. Restore it deliberately if a future feature needs it.
+- The removal step names Python 3.12 paths and depends on the base image's `.python-rundeps` package. Review it when changing the Python version or base image. The build or the inventory check fails if these no longer match.
 
 ## Shared station data
 
