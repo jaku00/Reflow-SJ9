@@ -1,8 +1,14 @@
 """Simulate coordinator polls with stale SJ9 metadata."""
 import runpy
 import unittest
+from pathlib import Path
 
-metadata = runpy.run_path("custom_components/reflow_sj9/playback.py")["playback_metadata"]
+components = Path(__file__).resolve().parents[1] / "custom_components"
+if not components.exists():
+    # The isolated gateway check image contains only musicflow and tests.
+    raise unittest.SkipTest("Home Assistant components are outside the gateway image")
+
+metadata = runpy.run_path(str(components / "reflow_sj9/playback.py"))["playback_metadata"]
 
 
 class PlaybackTest(unittest.TestCase):
