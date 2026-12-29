@@ -13,7 +13,9 @@ Recorded hashes establish identity of inspected uploads, not authenticity. Relea
 ## Findings and remediation
 Original Reflow settings endpoint accepted an arbitrary executable path in AirPlay settings; launched without shell but still allowed external control of executable selection, arbitrary command execution not proven. It also exposed configurable arguments to AirConnect's unsafe C code. The local fork removes these modules, settings update route, process launch behavior and AirConnect downloads. It also removes Reflow-specific HA discovery, not the user's HA Music Assistant. Third-party Python crypto package is unnecessary; pure Python backend tested.
 
-AirConnect 1.12.8: source uses unsafe unbounded string copies and externally influenced formatting; updater replaces files without independent signature verification. AirCast includes OpenSSL 3.5.4, which has security fixes in later releases. Static dependency submodules missing; no AV, reproducible build, sandbox execution or exact dependency reachability assessment performed. Not included here. Future version must be separately reviewed and enabled only when needed.
+AirConnect 1.12.8: source uses unsafe unbounded string copies and externally influenced formatting; updater replaces files without independent signature verification. AirCast includes OpenSSL 3.5.4, which has security fixes in later releases. Static dependency submodules missing; no AV, reproducible build, sandbox execution or exact dependency reachability assessment performed. The stock binaries are not included here.
+
+The optional [AirPlay bridge](airconnect/README.md) is instead compiled from exact source commits with fixes and stays off by default. The [source audit](docs/airconnect-audit.md) lists its findings, sources, checks and residual risks.
 - https://github.com/philippe44/AirConnect/blob/master/CHANGELOG
 - https://cwe.mitre.org/data/definitions/73.html
 - https://cwe.mitre.org/data/definitions/134.html

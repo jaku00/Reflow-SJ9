@@ -23,7 +23,7 @@ docker compose --profile airplay up --detach
 docker compose --profile airplay logs
 ```
 
-The speaker then shows up in the AirPlay menu with a `+` after its name. Without `--profile airplay`, Compose starts nothing.
+The speaker then shows up in the AirPlay menu with a `+` after its name. This can take a few minutes if the speaker was off when the bridge started. Without `--profile airplay`, Compose starts nothing.
 
 Stop and remove it:
 

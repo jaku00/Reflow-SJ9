@@ -9,10 +9,15 @@ fail() {
   exit 64
 }
 
-matches() { # value, extended regular expression for the whole value
-  case $1 in *"
-"*) return 1 ;; esac
-  printf '%s\n' "$1" | grep -Eqx -- "$2"
+number() { # value, most digits. No grep here: the one in Alpine miscounts repetitions.
+  case $1 in '' | *[!0-9]*) return 1 ;; esac
+  [ "${#1}" -le "$2" ]
+}
+
+valid_latency() { # RTP, RTP:HTTP, each optionally followed by :f
+  value=${1%:f}
+  number "${value%%:*}" 4 || return 1
+  case $value in *:*) number "${value#*:}" 4 ;; esac
 }
 
 bind=${AIRCONNECT_BIND:-}
@@ -20,14 +25,21 @@ codec=${AIRCONNECT_CODEC:-flac}
 latency=${AIRCONNECT_LATENCY:-}
 port=${AIRCONNECT_PORT:-46100}
 
-matches "$bind" '(10|127|169\.254|172|192\.168)(\.[0-9]{1,3}){2,3}' ||
-  fail "AIRCONNECT_BIND must be the private IPv4 address of this host"
+private=
+case $bind in
+  *[!0-9.]*) ;;
+  10.*.*.* | 192.168.*.* | 169.254.*.* | 172.1[6-9].*.* | 172.2[0-9].*.* | 172.3[01].*.*) private=1 ;;
+esac
+[ -n "$private" ] || fail "AIRCONNECT_BIND must be the private IPv4 address of this host"
 [ "$bind" != "${AIRCONNECT_SPEAKER:-}" ] ||
   fail "AIRCONNECT_BIND and AIRCONNECT_SPEAKER must differ"
-matches "$codec" 'flac(:[0-8])?|wav|pcm' || fail "AIRCONNECT_CODEC must be flac, wav or pcm"
-matches "$latency" '([0-9]{1,4}(:[0-9]{1,4})?(:f)?)?' ||
+case $codec in
+  flac | flac:[0-8] | wav | pcm) ;;
+  *) fail "AIRCONNECT_CODEC must be flac, wav or pcm" ;;
+esac
+[ -z "$latency" ] || valid_latency "$latency" ||
   fail "AIRCONNECT_LATENCY must look like 1000:2000, in milliseconds"
-if ! matches "$port" '[1-9][0-9]{3,4}' || [ "$port" -lt 1024 ] || [ "$port" -gt 65520 ]; then
+if ! number "$port" 5 || [ "$port" -lt 1024 ] || [ "$port" -gt 65520 ]; then
   fail "AIRCONNECT_PORT must be between 1024 and 65520"
 fi
 

@@ -26,9 +26,10 @@ for value in "" 192.0.2.0/24 0.0.0.0/0 10.0.0.0/8 192.168.7.1/24 192.168.7.0 192
   refused AIRCONNECT_SENDERS "AIRCONNECT_SENDERS=$value"; done
 for value in mp3 aac "flac -k" "flac:9"; do refused AIRCONNECT_CODEC "AIRCONNECT_CODEC=$value"; done
 refused pcm AIRCONNECT_MODE=cast AIRCONNECT_CODEC=pcm
-for value in 80 65521 abc; do refused AIRCONNECT_PORT "AIRCONNECT_PORT=$value"; done
-for value in x "1000 -k" 100000; do refused AIRCONNECT_LATENCY "AIRCONNECT_LATENCY=$value"; done
+for value in 80 65521 100000 1e4 abc; do refused AIRCONNECT_PORT "AIRCONNECT_PORT=$value"; done
+for value in x "1000 -k" 100000 1000: :f 1000:x 1:2:3 "$(printf '1000\n-k')"; do refused AIRCONNECT_LATENCY "AIRCONNECT_LATENCY=$value"; done
 # Valid settings, but no such interface.
+for value in 1000 1000:2000 1000:2000:f 0:500; do refused "Cannot start" "AIRCONNECT_LATENCY=$value"; done
 refused "Cannot start" AIRCONNECT_MODE=dlna
 refused "Cannot start" AIRCONNECT_MODE=cast
 

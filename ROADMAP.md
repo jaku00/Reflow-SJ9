@@ -16,10 +16,9 @@ Only after successful SJ9 direct URL playback or a reviewed relay fallback.
 - APK debug build for user testing and later release signed with user's chosen key. Keep private signing material out of Git. Build/run unit and instrumented tests.
 - Consider a local browser shortcut as interim; HTTP LAN PWA installation support may vary by browser.
 
-## Phase 3 — Optional AirPlay (not built)
+## Phase 3 — Optional AirPlay (container built, hardware tests open)
+- The [separate container](airconnect/README.md) builds from audited and patched source, see the [audit](docs/airconnect-audit.md). Verified in CI with mock devices only. The hardware tests below are tracked in [issue 17](https://github.com/jaku00/Reflow-SJ9/issues/17).
 - Separate Compose project/container, stopped by default. No Reflow web process control or mutable executable path.
-- AirConnect 1.12.8 archive audited at initial static level; missing submodule sources and outdated embedded OpenSSL require additional review.
-- Obtain/verify exact source + submodule commits, audit/fix remaining unsafe input formatting and buffer copies, update vulnerable dependencies, build reproducibly or verify trusted release authenticity. Verify base image and scan.
 - Non-root, no-new-privileges, read-only filesystem where practical, no NAS mounts, minimal writable config and pinned arguments. Restrict network exposure to trusted LAN and relevant speaker/client; fixed mDNS interface/ports as practical.
 - Test both Google Cast and DLNA bridge modes on physical SJ9 and supported iPhone, standard AirPlay first. Don't claim AirPlay 2 synchronized multiroom support without evidence.
 - Keep radio gateway independent, even when AirPlay is off.
