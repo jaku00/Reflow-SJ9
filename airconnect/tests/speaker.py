@@ -128,15 +128,18 @@ def cast_discovery():
         dns.record(instance, dns.TXT, b"".join(bytes([len(x)]) + x for x in text)),
         dns.record(instance, dns.SRV, struct.pack("!HHH", 0, 0, 8009) + host),
         dns.record(host, dns.A, socket.inet_aton(ADDRESS)))
-    sock.settimeout(5)
+    sock.settimeout(1)
+    announced = 0
     while True:
         try:
             data, _ = sock.recvfrom(9000)
-            if b"_googlecast" not in data or data[2] & 0x80:
-                continue
+            asked = b"_googlecast" in data and not data[2] & 0x80
         except TimeoutError:
-            pass
-        sock.sendto(packet, dns.GROUP)
+            asked = False
+        # A query sent before this container was ready is lost, so announce regularly as well.
+        if asked or time.monotonic() - announced > 5:
+            sock.sendto(packet, dns.GROUP)
+            announced = time.monotonic()
 
 
 def varint(value):
