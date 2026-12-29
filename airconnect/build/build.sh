@@ -13,6 +13,7 @@ trap 'rm -rf "$work"' EXIT
 # Signed overflow is defined and null checks are kept, this code relies on both.
 flags="-std=gnu17 -g0 -fPIE -fwrapv -fno-strict-aliasing -fno-delete-null-pointer-checks
   -Wformat -Werror=format-security -Werror=implicit-function-declaration
+  -Werror=incompatible-pointer-types -Werror=int-conversion
   -ffile-prefix-map=$src=. -ffile-prefix-map=$policy=policy -ffile-prefix-map=$work=build"
 if [ -n "${SANITIZE:-}" ]; then
   flags="$flags -O1 -g -fno-omit-frame-pointer -U_FORTIFY_SOURCE

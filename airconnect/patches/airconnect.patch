@@ -542,7 +542,7 @@ index ee8e280..12a4739 100644
  
  
 diff --git a/airupnp/src/airupnp.c b/airupnp/src/airupnp.c
-index f3e31f4..6f0cc61 100644
+index f3e31f4..0d34221 100644
 --- a/airupnp/src/airupnp.c
 +++ b/airupnp/src/airupnp.c
 @@ -18,7 +18,6 @@
@@ -561,6 +561,24 @@ index f3e31f4..6f0cc61 100644
  static 	bool 	AddMRDevice(struct sMR *Device, char * UDN, IXML_Document *DescDoc,	const char *location);
  static	bool 	isExcluded(char *Model, char *ModelNumber);
  static bool 	Start(bool cold);
+@@ -417,7 +417,7 @@ static bool _ProcessQueue(struct sMR *Device) {
+ }
+ 
+ /*----------------------------------------------------------------------------*/
+-static void ProcessEvent(Upnp_EventType EventType, const void *_Event, void *Cookie) {
++static void ProcessEvent(Upnp_EventType EventType, void *_Event, void *Cookie) {
+ 	UpnpEvent* Event = (UpnpEvent*)_Event;
+ 	struct sMR *Device = SID2Device(UpnpEvent_get_SID(Event));
+ 	IXML_Document *VarDoc = UpnpEvent_get_ChangedVariables(Event);
+@@ -460,7 +460,7 @@ static void ProcessEvent(Upnp_EventType EventType, const void *_Event, void *Coo
+ }
+ 
+ /*----------------------------------------------------------------------------*/
+-int ActionHandler(Upnp_EventType EventType, const void *Event, void *Cookie) {
++int ActionHandler(Upnp_EventType EventType, void *Event, void *Cookie) {
+ 	static int recurse = 0;
+ 	struct sMR *p = NULL;
+ 
 @@ -472,7 +472,10 @@ int ActionHandler(Upnp_EventType EventType, const void *Event, void *Cookie) {
  			char* r;;
  			
@@ -572,6 +590,15 @@ index f3e31f4..6f0cc61 100644
 +			}
  
  			LOG_SDEBUG("[%p]: ac %i %s (cookie %p)", p, EventType, UpnpString_get_String(UpnpActionComplete_get_CtrlUrl(Event)));
+ 
+@@ -560,7 +563,7 @@ int ActionHandler(Upnp_EventType EventType, const void *Event, void *Cookie) {
+ }
+ 
+ /*----------------------------------------------------------------------------*/
+-int MasterHandler(Upnp_EventType EventType, const void *_Event, void *Cookie) {
++int MasterHandler(Upnp_EventType EventType, void *_Event, void *Cookie) {
+ 	// this variable is not thread_safe and not supposed to be
+ 	static int recurse = 0;
  
 @@ -575,6 +578,9 @@ int MasterHandler(Upnp_EventType EventType, const void *_Event, void *Cookie) {
  			// probably not needed now as the search happens often enough and alive comes from many other devices
@@ -937,7 +964,7 @@ index f3e31f4..6f0cc61 100644
 +	return 0;
  }
 diff --git a/airupnp/src/airupnp.h b/airupnp/src/airupnp.h
-index 6658813..f2c000c 100644
+index 6658813..07f6892 100644
 --- a/airupnp/src/airupnp.h
 +++ b/airupnp/src/airupnp.h
 @@ -20,8 +20,9 @@
@@ -951,6 +978,14 @@ index 6658813..f2c000c 100644
  
  /*----------------------------------------------------------------------------*/
  /* typedefs */
+@@ -105,5 +106,5 @@ extern int					glMaxDevices;
+ extern char					glBinding[128];
+ extern unsigned short		glPortBase, glPortRange;
+ 
+-int MasterHandler(Upnp_EventType EventType, const void *Event, void *Cookie);
+-int ActionHandler(Upnp_EventType EventType, const void *Event, void *Cookie);
++int MasterHandler(Upnp_EventType EventType, void *Event, void *Cookie);
++int ActionHandler(Upnp_EventType EventType, void *Event, void *Cookie);
 diff --git a/airupnp/src/avt_util.c b/airupnp/src/avt_util.c
 index 4834a8d..9c7fb04 100644
 --- a/airupnp/src/avt_util.c
@@ -1090,9 +1125,18 @@ index 1bb90a4..2d529b1 100644
   }
  
 diff --git a/airupnp/src/mr_util.c b/airupnp/src/mr_util.c
-index 7cdecaa..9135090 100644
+index 7cdecaa..ced2573 100644
 --- a/airupnp/src/mr_util.c
 +++ b/airupnp/src/mr_util.c
+@@ -22,7 +22,7 @@ extern log_level	util_loglevel;
+ static log_level 	*loglevel = &util_loglevel;
+ 
+ static IXML_Node*	_getAttributeNode(IXML_Node *node, char *SearchAttr);
+-int 				_voidHandler(Upnp_EventType EventType, const void *_Event, void *Cookie) { return 0; }
++int 				_voidHandler(Upnp_EventType EventType, void *_Event, void *Cookie) { return 0; }
+ 
+ /*----------------------------------------------------------------------------*/
+ int CalcGroupVolume(struct sMR *Device) {
 @@ -50,8 +50,8 @@ int CalcGroupVolume(struct sMR *Device) {
  /*----------------------------------------------------------------------------*/
  struct sMR *GetMaster(struct sMR *Device, char **Name)
