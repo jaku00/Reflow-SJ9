@@ -1,0 +1,51 @@
+diff --git a/upnp/src/genlib/miniserver/miniserver.c b/upnp/src/genlib/miniserver/miniserver.c
+index f6ec5dd..6222601 100644
+--- a/upnp/src/genlib/miniserver/miniserver.c
++++ b/upnp/src/genlib/miniserver/miniserver.c
+@@ -59,7 +59,8 @@
+  *
+  */
+ 
+-	#include "miniserver.h"
++	#include "bridge_policy.h"
++#include "miniserver.h"
+ 
+ 	#include "ThreadPool.h"
+ 	#include "httpreadwrite.h"
+@@ -903,6 +904,11 @@ static void web_server_accept(SOCKET listen_sock, struct pollfd *pfd)
+ 				__LINE__,
+ 				"miniserver: Error in accept(): %s\n",
+ 				errorBuffer);
++		} else if (clientAddr.ss_family != AF_INET ||
++			   !bridge_speaker_allowed(
++				   ((struct sockaddr_in *)&clientAddr)
++					   ->sin_addr)) {
++			sock_close(asock);
+ 		} else {
+ 			const int on = 1;
+ 			setsockopt(asock,
+diff --git a/upnp/src/ssdp/ssdp_server.c b/upnp/src/ssdp/ssdp_server.c
+index eae576b..7a87f1e 100644
+--- a/upnp/src/ssdp/ssdp_server.c
++++ b/upnp/src/ssdp/ssdp_server.c
+@@ -38,6 +38,7 @@
+  * \file
+  */
+ 
++#include "bridge_policy.h"
+ #include "UpnpGlobal.h"
+ #include "UpnpInet.h"
+ #include "config.h"
+@@ -926,6 +927,12 @@ int readFromSSDPSocket(SOCKET socket)
+ 		0,
+ 		(struct sockaddr *)&__ss,
+ 		&socklen);
++	/* other hosts do not reach the parser */
++	if (byteReceived > 0 &&
++		(__ss.ss_family != AF_INET ||
++			!bridge_speaker_allowed(
++				((struct sockaddr_in *)&__ss)->sin_addr)))
++		byteReceived = 0;
+ 	if (byteReceived > 0) {
+ 		requestBuf[byteReceived] = '\0';
+ 		switch (__ss.ss_family) {

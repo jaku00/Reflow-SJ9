@@ -1,0 +1,16 @@
+# Same sources with AddressSanitizer and UndefinedBehaviorSanitizer. For tests in CI only.
+# musl has no support for them, so this uses glibc.
+FROM ubuntu:24.04
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    ca-certificates cmake gcc git libc6-dev libflac-dev libjansson-dev libssl-dev make patch
+WORKDIR /build
+COPY sources.lock ./
+COPY build ./build
+RUN sh build/fetch.sh sources.lock sources
+COPY patches ./patches
+COPY src ./policy
+RUN sh build/patch.sh patches sources && SANITIZE=1 sh build/build.sh sources policy /usr/local/bin
+COPY --chmod=0555 entrypoint.sh /usr/local/bin/airconnect-entrypoint
+USER 10001:10001
+WORKDIR /
+ENTRYPOINT ["/usr/local/bin/airconnect-entrypoint"]

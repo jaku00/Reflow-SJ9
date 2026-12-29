@@ -1,0 +1,60 @@
+# Runs the real service definition on an isolated network with mock devices.
+x-mock: &mock
+  image: ${PYTHON_IMAGE:?}
+  profiles: ["airplay"]
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  working_dir: /tests
+  environment:
+    PYTHONDONTWRITEBYTECODE: "1"
+    PYTHONUNBUFFERED: "1"
+  volumes:
+    - ./tests:/tests:ro
+    - ${CERTIFICATE:?}:/certificate:ro
+name: reflow-airplay-test
+services:
+  airconnect:
+    build: !reset null
+    image: ${BRIDGE_IMAGE:?}
+    container_name: airconnect-test
+    network_mode: !reset null
+    mem_limit: ${BRIDGE_MEMORY:-128m}
+    memswap_limit: ${BRIDGE_MEMORY:-128m}
+    networks:
+      isolated:
+        ipv4_address: 172.30.77.2
+    environment:
+      AIRCONNECT_MODE: ${BRIDGE_MODE:?}
+      AIRCONNECT_BIND: 172.30.77.2
+      AIRCONNECT_SPEAKER: 172.30.77.3
+      AIRCONNECT_SENDERS: 172.30.77.0/26
+      AIRCONNECT_LATENCY: "1000:1000"
+      ASAN_OPTIONS: detect_leaks=0:abort_on_error=0:exitcode=99
+      UBSAN_OPTIONS: print_stacktrace=1
+  speaker:
+    <<: *mock
+    command: ["python", "speaker.py", "${BRIDGE_MODE:?}", "172.30.77.3"]
+    networks:
+      isolated:
+        ipv4_address: 172.30.77.3
+  sender:
+    <<: *mock
+    command: ["sleep", "3600"]
+    init: true
+    networks:
+      isolated:
+        ipv4_address: 172.30.77.4
+  # Outside of AIRCONNECT_SENDERS and not the speaker, but on the same network.
+  rogue:
+    <<: *mock
+    command: ["python", "speaker.py", "rogue", "172.30.77.77"]
+    networks:
+      isolated:
+        ipv4_address: 172.30.77.77
+networks:
+  isolated:
+    internal: true
+    ipam:
+      config:
+        - subnet: 172.30.77.0/24

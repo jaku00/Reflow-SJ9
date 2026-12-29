@@ -1,0 +1,214 @@
+diff --git a/addons/encoder.c b/addons/encoder.c
+index d13916e..b43f151 100644
+--- a/addons/encoder.c
++++ b/addons/encoder.c
+@@ -13,8 +13,6 @@
+ #include <stdbool.h>
+ 
+ #include "FLAC/stream_encoder.h"
+-#include "layer3.h"
+-#include "faac.h"
+ 
+ #include "encoder.h"
+ 
+@@ -26,7 +24,7 @@
+ 
+ // this can be made an opaque structure
+ struct encoder_s {
+-	enum { CODEC_MP3 = 0, CODEC_AAC, CODEC_FLAC, CODEC_PCM, CODEC_WAV } format;
++	enum { CODEC_FLAC, CODEC_PCM, CODEC_WAV } format;
+ 	uint32_t sample_rate;
+ 	char* mimetype;
+ 	void* codec;
+@@ -41,18 +39,11 @@ struct encoder_s {
+ 		struct {
+ 			bool header;
+ 		} wav;
+-		struct {
+-			int bitrate;
+-		} mp3;
+ 		struct {
+ 			int level;
+ 			size_t size;
+ 			int blocksize;
+ 		} flac;
+-		struct {
+-			unsigned long in_samples, out_max_bytes;
+-			int bitrate;
+-		} aac;
+ 	};
+ };
+ 
+@@ -92,7 +83,9 @@ static FLAC__StreamEncoderWriteStatus flac_write_callback(const FLAC__StreamEnco
+ 
+ 	if (encoder->bytes + bytes > encoder->flac.size) {
+ 		encoder->flac.size = encoder->bytes + bytes + 1024;
+-		encoder->data = realloc(encoder->data, encoder->flac.size);
++		uint8_t* data = realloc(encoder->data, encoder->flac.size);
++		if (!data) return FLAC__STREAM_ENCODER_WRITE_STATUS_FATAL_ERROR;
++		encoder->data = data;
+ 	}
+ 
+ 	memcpy(encoder->data + encoder->bytes, buffer, bytes);
+@@ -123,72 +116,25 @@ static bool flac_open(struct encoder_s * encoder) {
+ 	ok &= FLAC__stream_encoder_set_streamable_subset(codec, true);
+ 	ok &= !FLAC__stream_encoder_init_stream(codec, flac_write_callback, NULL, NULL, NULL, encoder);
+ 
+-	if (!ok) FLAC__stream_encoder_delete(codec);
+-
+-	return ok;
+-}
+-
+-/*---------------------------------------------------------------------------*/
+-static bool mp3_open(struct encoder_s* encoder) {
+-	shine_config_t config;
+-
+-	shine_set_config_mpeg_defaults(&config.mpeg);
+-	config.wave.samplerate = encoder->sample_rate;
+-	config.wave.channels = 2;
+-	config.mpeg.bitr = encoder->mp3.bitrate;
+-	config.mpeg.mode = STEREO;
+-
+-	encoder->codec = shine_initialise(&config);
+-	if (!encoder->codec) return false;
+-
+-	// we should not have more than 2 blocks to buffer and the result is much less than 
+-	encoder->max_frames = max(encoder->max_frames, SHINE_MAX_SAMPLES * 2);
+-	encoder->buffer = malloc(encoder->max_frames * 4);
+-	encoder->data = malloc(encoder->max_frames * 4);
+-
+-	return true;
+-}
+-
+-/*---------------------------------------------------------------------------*/
+-static bool aac_open(struct encoder_s* encoder) {
+-	encoder->codec = (void*)faacEncOpen(encoder->sample_rate, 2, &encoder->aac.in_samples, &encoder->aac.out_max_bytes);
+-	if (!encoder->codec) return false;
+-
+-	encoder->max_frames = max(encoder->max_frames, encoder->aac.in_samples * 2);
+-	encoder->buffer = malloc(encoder->max_frames * 4);
+-	encoder->data = malloc(encoder->aac.out_max_bytes);
++	ok &= encoder->data && encoder->buffer;
+ 
+-	faacEncConfigurationPtr format = faacEncGetCurrentConfiguration(encoder->codec);
+-	format->bitRate = encoder->aac.bitrate * 1000 / 2;
+-	format->mpegVersion = MPEG4;
+-	format->bandWidth = 0;
+-	format->outputFormat = ADTS_STREAM;
+-	format->inputFormat = FAAC_INPUT_16BIT;
+-	faacEncSetConfiguration(encoder->codec, format);
++	if (!ok) {
++		FLAC__stream_encoder_delete(codec);
++		// encoder_close() must not use it again
++		encoder->codec = NULL;
++	}
+ 
+-	return true;
++	return ok;
+ }
+ 
+ /*---------------------------------------------------------------------------*/
+ static bool wav_open(struct encoder_s* encoder) {
+-	encoder->max_frames = max(encoder->max_frames, 2 * ENCODER_MAX_FRAMES + sizeof(wave_header));
++	encoder->max_frames = max(encoder->max_frames, 2 * ENCODER_MAX_FRAMES);
+ 	encoder->wav.header = true;
+-	encoder->data = malloc(encoder->max_frames);
+-
+-	return true;
+-}
+-
+-/*---------------------------------------------------------------------------*/
+-static void mp3_close(struct encoder_s* encoder) {
+-	int len;
+-	shine_flush(encoder->codec, &len);
+-	shine_close(encoder->codec);
+-}
++	// room for what encoder_space() allows and for the header
++	encoder->data = malloc(encoder->max_frames * 4 + sizeof(wave_header));
+ 
+-/*---------------------------------------------------------------------------*/
+-static void aac_close(struct encoder_s* encoder) {
+-	faacEncEncode(encoder->codec, NULL, 0, encoder->data, encoder->aac.out_max_bytes);
+-	faacEncClose(encoder->codec);
++	return encoder->data != NULL;
+ }
+ 
+ /*---------------------------------------------------------------------------*/
+@@ -208,45 +154,6 @@ static uint8_t *flac_encode(struct encoder_s *encoder, int16_t *pcm, size_t fram
+ 	return encoder->data;
+ }
+ 
+-/*---------------------------------------------------------------------------*/
+-static uint8_t* mp3_encode(struct encoder_s* encoder, int16_t* pcm, size_t frames, size_t* bytes) {
+-	size_t block_size = shine_samples_per_pass(encoder->codec);
+-	memcpy(encoder->buffer + encoder->count * 2, pcm, frames * 4);
+-	encoder->count += frames;
+-	*bytes = 0;
+-
+-	// encode all full block to not accumulate pcm
+-	while (encoder->count >= block_size) {
+-		int written;
+-		uint8_t* encoded = shine_encode_buffer_interleaved(encoder->codec, encoder->buffer, &written);
+-		memcpy(encoder->data + *bytes, encoded, written);
+-
+-		*bytes += written;
+-		encoder->count -= block_size;
+-		memmove(encoder->buffer, encoder->buffer + block_size * 2, encoder->count * 4);
+-	}
+-
+-	return encoder->data;
+-}
+-
+-/*---------------------------------------------------------------------------*/
+-static uint8_t* aac_encode(struct encoder_s* encoder, int16_t* pcm, size_t frames, size_t* bytes) {
+-	memcpy(encoder->buffer + encoder->count * 2, pcm, frames * 4);
+-	encoder->count += frames;
+-	*bytes = 0;
+-
+-	// encode all full block to not accumulate pcm
+-	while (encoder->count >= encoder->aac.in_samples / 2) {
+-		*bytes += faacEncEncode(encoder->codec, (int32_t*)encoder->buffer, encoder->aac.in_samples,
+-								encoder->data + *bytes, encoder->aac.out_max_bytes);
+-		encoder->count -= encoder->aac.in_samples / 2;
+-		// we could just update the encode.buffer starting point but at least one last memcpy will be needed
+-		memmove(encoder->buffer, encoder->buffer + encoder->aac.in_samples, encoder->count * 4);
+-	}
+-
+-	return encoder->data;
+-}
+-
+ /*---------------------------------------------------------------------------*/
+ static uint8_t* pcm_encode(struct encoder_s* encoder, int16_t* pcm, size_t frames, size_t* bytes) {
+ #ifdef _WIN32
+@@ -293,22 +200,6 @@ struct encoder_s* encoder_create(char* codec, uint32_t sample_rate, uint8_t chan
+ 		encoder->mimetype = strdup("audio/wav");
+ 		encoder->open = wav_open;
+ 		encoder->encode = wav_encode;
+-	} else if (!strncasecmp(codec, "mp3",3)) {
+-		encoder->format = CODEC_MP3;
+-		encoder->mimetype = strdup("audio/mpeg");
+-		encoder->open = mp3_open;
+-		encoder->close = mp3_close;
+-		encoder->encode = mp3_encode;
+-		encoder->mp3.bitrate = 192;
+-		if (sscanf(codec, "%*[^:]:%d", &encoder->mp3.bitrate) && encoder->mp3.bitrate > 320) encoder->mp3.bitrate = 320;
+-	} else if (!strncasecmp(codec, "aac",3)) {
+-		encoder->format = CODEC_AAC;
+-		encoder->mimetype = strdup("audio/aac");
+-		encoder->open = aac_open;
+-		encoder->close = aac_close;
+-		encoder->encode = aac_encode;
+-		encoder->aac.bitrate = 128;
+-		if (sscanf(codec, "%*[^:]:%d", &encoder->aac.bitrate) && encoder->aac.bitrate > 320) encoder->aac.bitrate = 320;
+ 	} else {
+ 		encoder->format = CODEC_FLAC;
+ 		encoder->mimetype = strdup("audio/flac");
+@@ -321,7 +212,7 @@ struct encoder_s* encoder_create(char* codec, uint32_t sample_rate, uint8_t chan
+ 		if (sscanf(codec, "%*[^/]/%d", &encoder->flac.blocksize) && (encoder->flac.blocksize < 1152 || encoder->flac.blocksize > 16384)) encoder->flac.blocksize = 4096;
+ 	}
+ 
+-	*icy_interval = (encoder->format == CODEC_MP3 || encoder->format == CODEC_AAC) ? 16 * 1024 : 128 * 1024;
++	*icy_interval = 128 * 1024;
+ 
+ 	return encoder;
+ }

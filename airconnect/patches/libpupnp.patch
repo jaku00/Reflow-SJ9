@@ -1,0 +1,45 @@
+diff --git a/addons/ixmlextra.c b/addons/ixmlextra.c
+index 8c12939..8c95a60 100644
+--- a/addons/ixmlextra.c
++++ b/addons/ixmlextra.c
+@@ -25,7 +25,7 @@ IXML_Node* XMLAddNode(IXML_Document* doc, IXML_Node* parent, const char* name, c
+ 	if (parent) ixmlNode_appendChild(parent, elm);
+ 	else ixmlNode_appendChild((IXML_Node*)doc, elm);
+ 
+-	if (fmt) {
++	if (elm && fmt) {
+ 		char buf[1024];
+ 		va_list args;
+ 		
+@@ -125,7 +125,9 @@ bool XMLMatchDocumentItem(IXML_Document* doc, const char* item, const char* s, b
+ 		IXML_Node* textNode = ixmlNode_getFirstChild(tmpNode);
+ 		if (!textNode) continue;
+ 		const char *value = ixmlNode_getNodeValue(textNode);
+-		if ((match && !strcmp(value, s)) || (!match && value && strcasecmp(value, s))) {
++		if (!value) continue;
++		// without "match" the version that follows the type is ignored
++		if (match ? !strcmp(value, s) : !strncasecmp(value, s, strlen(s))) {
+ 			ret = true;
+ 			break;
+ 		}
+@@ -147,10 +149,11 @@ char* XMLGetFirstElementItem(IXML_Element* element, const char* item) {
+ 		if (tmpNode) {
+ 			IXML_Node* textNode = ixmlNode_getFirstChild(tmpNode);
+ 			if (textNode) {
+-				ret = strdup(ixmlNode_getNodeValue(textNode));
++				const char* value = ixmlNode_getNodeValue(textNode);
++				if (value) ret = strdup(value);
+ 			}
+-			ixmlNodeList_free(nodeList);
+ 		}
++		ixmlNodeList_free(nodeList);
+ 	}
+ 
+ 	return ret;
+@@ -180,5 +183,5 @@ const char* XMLGetLocalName(IXML_Document* doc, int Depth) {
+ 		if (!node) return NULL;
+ 	}
+ 
+-	return ixmlNode_getLocalName(node);
++	return node ? ixmlNode_getLocalName(node) : NULL;
+ }

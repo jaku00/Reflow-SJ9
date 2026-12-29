@@ -1,0 +1,1367 @@
+diff --git a/aircast/src/aircast.c b/aircast/src/aircast.c
+index cf7d8e2..b164379 100644
+--- a/aircast/src/aircast.c
++++ b/aircast/src/aircast.c
+@@ -286,7 +286,8 @@ static void *MRThread(void *args) {
+ 		// need to protect against events from CC threads, not from deletion
+ 		pthread_mutex_lock(&p->Mutex);
+ 
+-		wakeTimer = (p->State != STOPPED) ? TRACK_POLL : TRACK_POLL * 10;
++		// also how long it takes to notice that the device is being removed
++		wakeTimer = TRACK_POLL;
+ 		LOG_SDEBUG("[%p]: Cast thread timer %d %d", p, elapsed, wakeTimer);
+ 
+ 		// a message has been received
+@@ -373,8 +374,8 @@ static void *MRThread(void *args) {
+ /*----------------------------------------------------------------------------*/
+ static char *GetmDNSAttribute(mdnssd_txt_attr_t *p, int count, char *name) {
+ 	for (int j = 0; j < count; j++)
+-		if (!strcasecmp(p[j].name, name))
+-			return strdup(p[j].value);
++		if (p[j].name && !strcasecmp(p[j].name, name))
++			return p[j].value ? strdup(p[j].value) : NULL;
+ 
+ 	return NULL;
+ }
+@@ -399,7 +400,6 @@ static void UpdateDevices() {
+ 			struct in_addr addr = CastGetAddr(glMRDevices[i].CastCtx);
+ 			if (Device->Group || !ping_host(addr, 100)) {
+ 				LOG_INFO("[%p]: removing renderer (%s)", Device, Device->Config.Name);
+-				raopsr_delete(Device->Raop);
+ 				RemoveCastDevice(Device);
+ 			} else {
+ 				LOG_DEBUG("[%p]: (%s) mute to mDNS search, but answers ping, so keep it", Device, Device->Config.Name);
+@@ -452,6 +452,9 @@ static bool mDNSsearchCallback(mdnssd_service_t *slist, void *cookie, bool *stop
+ 		bool Group;
+ 		uint32_t Caps = 0;
+ 
++		// nothing but the configured speaker is ever contacted
++		if (!bridge_speaker_allowed(s->host) || !bridge_speaker_allowed(s->addr)) continue;
++
+ 		// is the mDNS record usable or announce made on behalf
+ 		if (!(UDN = GetmDNSAttribute(s->attr, s->attr_count, "id"))) continue;
+ 
+@@ -507,7 +510,7 @@ static bool mDNSsearchCallback(mdnssd_service_t *slist, void *cookie, bool *stop
+ 						LOG_INFO("[%p]: Device name change %s %s", Device, Name, Device->Name);
+ 						raopsr_update(Device->Raop, Name, "aircast");
+ 						strlcpy_x(Device->Name, Name, sizeof(Device->Name));
+-						sprintf(Device->Config.Name, glNameFormat, Name);
++						snprintf(Device->Config.Name, sizeof(Device->Config.Name), glNameFormat, Name);
+ 						Updated = true;
+ 					}
+ 					NFREE(autoName);
+@@ -550,7 +553,7 @@ static bool mDNSsearchCallback(mdnssd_service_t *slist, void *cookie, bool *stop
+ 		NFREE(Model);
+ 
+ 		Name = GetmDNSAttribute(s->attr, s->attr_count, "fn");
+-		if (!Name) Name = strdup(s->hostname);
++		if (!Name) Name = strdup(s->hostname ? s->hostname : UDN);
+ 		
+ 		if (AddCastDevice(Device, Name, UDN, Group, Caps, s->host, s->addr, s->port) && !glDiscovery) {
+ 			Device->Raop = raopsr_create(glHost, glmDNSServer, Device->Config.Name,
+@@ -665,7 +668,7 @@ static bool AddCastDevice(struct sMR *Device, char *Name, char *UDN, bool group,
+ 		Device->GroupMaster->Port = port;
+ 	} else Device->GroupMaster = NULL;
+ 
+-	if (!*Device->Config.Name) sprintf(Device->Config.Name, glNameFormat, Name);
++	if (!*Device->Config.Name) snprintf(Device->Config.Name, sizeof(Device->Config.Name), glNameFormat, Name);
+ 	strlcpy_x(Device->Name, Name, sizeof(Device->Name));
+ 
+ 	if (!memcmp(Device->Config.mac, "\0\0\0\0\0\0", 6)) {
+@@ -702,7 +705,6 @@ static void FlushCastDevices(void) {
+ 	for (int i = 0; i < glMaxDevices; i++) {
+ 		struct sMR *p = &glMRDevices[i];
+ 		if (p->Running) {
+-			raopsr_delete(p->Raop);
+ 			RemoveCastDevice(p);
+ 		 }
+ 	}
+@@ -714,10 +716,14 @@ static void RemoveCastDevice(struct sMR *Device) {
+ 	Device->Running = false;
+ 	pthread_mutex_unlock(&Device->Mutex);
+ 	
+-	// device's thread can still be running but this will wake it up and end it
+-	DeleteCastDevice(Device->CastCtx);
+-
++	// both use the Cast context and the thread uses the AirPlay one as well, so
++	// each has to be finished before what it relies on is released
+ 	pthread_join(Device->Thread, NULL);
++	raopsr_delete(Device->Raop);
++	Device->Raop = NULL;
++
++	DeleteCastDevice(Device->CastCtx);
++	Device->CastCtx = NULL;
+ }
+ 
+ /*----------------------------------------------------------------------------*/
+@@ -748,20 +754,17 @@ static bool Start(bool cold) {
+ 		pthread_create(&glMainThread, NULL, &MainThread, NULL);
+ 	}
+ 
+-	// init pico httpserver
+-	glPicoPort = glPortBase;
+-	http_pico_init(glHost, &glPicoPort, glPicoPort ? glPortRange : 1);
+-	LOG_INFO("Starting pico HTTP server on port %hu", glPicoPort);
+-
+ 	char hostname[STR_LEN];
+-	gethostname(hostname, sizeof(hostname));
++	if (gethostname(hostname, sizeof(hostname) - sizeof(".local"))) strcpy(hostname, "airconnect");
++	hostname[sizeof(hostname) - sizeof(".local")] = '\0';
+ 	strcat(hostname, ".local");
+ 
+ 	if ((glmDNSServer = mdnsd_start(glHost, false)) == NULL) return false;
+ 	mdnsd_set_hostname(glmDNSServer, hostname, glHost);
+ 
+ 	// start the mDNS devices discovery thread
+-	glmDNSsearchHandle = mdnssd_init(false, glHost, true);
++	glmDNSsearchHandle = mdnssd_init(false, glHost, bridge_speaker_address(), true);
++	if (!glmDNSsearchHandle) return false;
+ 	pthread_create(&glmDNSsearchThread, NULL, &mDNSsearchThread, NULL);
+ 
+ 	return true;
+@@ -774,8 +777,9 @@ static bool Stop(bool exit) {
+ 	if (glHost.s_addr != INADDR_ANY) {
+ 		LOG_DEBUG("terminate search thread ...", NULL);
+ 		// this forces an ongoing search to end
+-		mdnssd_close(glmDNSsearchHandle);
++		mdnssd_stop(glmDNSsearchHandle);
+ 		pthread_join(glmDNSsearchThread, NULL);
++		mdnssd_close(glmDNSsearchHandle);
+ 
+ 		LOG_DEBUG("flush renderers ...", NULL);
+ 		FlushCastDevices();
+@@ -791,9 +795,6 @@ static bool Stop(bool exit) {
+ 		for (int i = 0; i < glMaxDevices; i++) pthread_mutex_destroy(&glMRDevices[i].Mutex);
+ 		pthread_mutex_destroy(&glMainMutex);
+ 
+-		// terminate pico http server
+-		http_pico_close();
+-
+ 		if (glConfigID) ixmlDocument_free(glConfigID);
+ 		netsock_close();
+ 		cross_ssl_free();
+@@ -851,10 +852,10 @@ static bool ParseArgs(int argc, char **argv) {
+ 			glMRConfig.MediaVolume = atof(optarg);
+ 			break;
+ 		case 'c':
+-			strcpy(glMRConfig.Codec, optarg);
++			strlcpy_x(glMRConfig.Codec, optarg, sizeof(glMRConfig.Codec));
+ 			break;
+ 		case 'b':
+-			strcpy(glBinding, optarg);
++			strlcpy_x(glBinding, optarg, sizeof(glBinding));
+ 			break;
+ 		case 'a':
+ 			sscanf(optarg, "%hu:%hu", &glPortBase, &glPortRange);
+@@ -882,7 +883,7 @@ static bool ParseArgs(int argc, char **argv) {
+ 			glMRConfig.Drift = true;
+ 			break;
+ 		case 'l':
+-			strcpy(glMRConfig.Latency, optarg);
++			strlcpy_x(glMRConfig.Latency, optarg, sizeof(glMRConfig.Latency));
+ 			break;
+ #if LINUX || FREEBSD
+ 		case 'z':
+@@ -944,12 +945,15 @@ int main(int argc, char *argv[]) {
+ 	// otherwise some atof/strtod fail with '.'
+ 	setlocale(LC_NUMERIC, "C");
+ 
++	// refuse to run without knowing who may use the bridge
++	if (!bridge_policy_load()) exit(1);
++
+ 	netsock_init();
+ 
+ 	// first try to find a config file on the command line
+-	for (int i = 1; i < argc; i++) {
++	for (int i = 1; i < argc - 1; i++) {
+ 		if (!strcmp(argv[i], "-x")) {
+-			strncpy(glConfigName, argv[i+1], sizeof(glConfigName) -1);
++			strlcpy_x(glConfigName, argv[i+1], sizeof(glConfigName));
+ 		}
+ 	}
+ 
+@@ -1006,6 +1010,17 @@ int main(int argc, char *argv[]) {
+ 		}
+ 	}
+ 
++	// signals are awaited by the main loop: stopping needs locks and joins
++	// threads, none of which a handler is allowed to do
++	sigset_t signals;
++	bool waitSignals = !glInteractive;
++	sigemptyset(&signals);
++	sigaddset(&signals, SIGINT);
++	sigaddset(&signals, SIGTERM);
++	sigaddset(&signals, SIGQUIT);
++	sigaddset(&signals, SIGHUP);
++	if (waitSignals) pthread_sigmask(SIG_BLOCK, &signals, NULL);
++
+ 	if (!Start(true)) {
+ 		LOG_ERROR("Cannot start", NULL);
+ 		exit(1);
+@@ -1027,6 +1042,11 @@ int main(int argc, char *argv[]) {
+ #if WIN
+ 			Sleep(INFINITE);
+ #else
++			if (waitSignals) {
++				int signum;
++				while (sigwait(&signals, &signum));
++				break;
++			}
+ 			pause();
+ #endif
+ 		}
+@@ -1034,28 +1054,28 @@ int main(int argc, char *argv[]) {
+ 		char level[20];
+ 
+ 		if (!strcmp(resp, "maindbg"))	{
+-			(void)! scanf("%s", level);
++			(void)! scanf("%19s", level);
+ 			main_loglevel = debug2level(level);
+ 		}
+ 
+ 		if (!strcmp(resp, "utildbg"))	{
+-			(void)! scanf("%s", level);
++			(void)! scanf("%19s", level);
+ 			util_loglevel = debug2level(level);
+ 		}
+ 
+ 		if (!strcmp(resp, "castdbg"))	{
+-			(void)! scanf("%s", level);
++			(void)! scanf("%19s", level);
+ 			cast_loglevel = debug2level(level);
+ 		}
+ 
+ 		if (!strcmp(resp, "raopdbg"))	{
+-			(void)! scanf("%s", level);
++			(void)! scanf("%19s", level);
+ 			raop_loglevel = debug2level(level);
+ 		}
+ 
+ 		if (!strcmp(resp, "save"))	{
+ 			char name[128];
+-			(void)! scanf("%s", name);
++			(void)! scanf("%127s", name);
+ 			SaveConfig(name, glConfigID, true);
+ 		}
+ 
+@@ -1083,7 +1103,7 @@ int main(int argc, char *argv[]) {
+ 	Stop(true);
+ 	LOG_INFO("all done", NULL);
+ 
+-	return true;
++	return 0;
+ }
+ 
+ 
+diff --git a/aircast/src/aircast.h b/aircast/src/aircast.h
+index 5c785f8..2909b5f 100644
+--- a/aircast/src/aircast.h
++++ b/aircast/src/aircast.h
+@@ -17,8 +17,9 @@
+ #include "pthread.h"
+ #include "raop_server.h"
+ #include "cast_util.h"
++#include "bridge_policy.h"
+ 
+-#define VERSION "v1.12.8"" ("__DATE__" @ "__TIME__")"
++#define VERSION "v1.12.8-reflow"
+ 
+ /*----------------------------------------------------------------------------*/
+ /* typedefs */
+diff --git a/aircast/src/cast_parse.c b/aircast/src/cast_parse.c
+index def6263..5d2b707 100644
+--- a/aircast/src/cast_parse.c
++++ b/aircast/src/cast_parse.c
+@@ -35,7 +35,7 @@ const char *GetAppIdItem(json_t *root, const char* appId, char *item)
+ 	for (int i = 0; i < json_array_size(elm); i++) {
+ 		json_t *id, *data = json_array_get(elm, i);
+ 		id = json_object_get(data, "appId");
+-		if (strcasecmp(json_string_value(id), appId)) continue;
++		if (!json_is_string(id) || strcasecmp(json_string_value(id), appId)) continue;
+ 		id = json_object_get(data, item);
+ 		return json_string_value(id);
+ 	}
+diff --git a/aircast/src/castcore.c b/aircast/src/castcore.c
+index a0fa984..52abeb3 100644
+--- a/aircast/src/castcore.c
++++ b/aircast/src/castcore.c
+@@ -27,6 +27,7 @@
+ #endif
+ 
+ #define SELECT_SOCKET
++#define MAX_CAST_MESSAGE (64*1024)
+ 
+ /*----------------------------------------------------------------------------*/
+ /* locals */
+@@ -44,8 +45,8 @@ static void CastExit(void) {
+ }
+ 
+ /*----------------------------------------------------------------------------*/
+-static bool read_bytes(pthread_mutex_t *Mutex, SSL *ssl, void *buffer, uint16_t bytes) {
+-	uint16_t read = 0;
++static bool read_bytes(pthread_mutex_t *Mutex, SSL *ssl, void *buffer, uint32_t bytes) {
++	uint32_t read = 0;
+ 	sockfd sock = SSL_get_fd(ssl);
+ 
+ 	if (sock == -1) return false;
+@@ -82,9 +83,9 @@ static bool read_bytes(pthread_mutex_t *Mutex, SSL *ssl, void *buffer, uint16_t
+ }
+ 
+ /*----------------------------------------------------------------------------*/
+-static bool write_bytes(pthread_mutex_t *Mutex, SSL *ssl, void *buffer, uint16_t bytes) {
++static bool write_bytes(pthread_mutex_t *Mutex, SSL *ssl, void *buffer, uint32_t bytes) {
+ 	pthread_mutex_lock(Mutex);
+-	bool ret = SSL_write(ssl, buffer, bytes) > 0;
++	bool ret = SSL_write(ssl, buffer, bytes) == (int) bytes;
+ 	pthread_mutex_unlock(Mutex);
+ 
+ 	return ret;
+@@ -102,19 +103,28 @@ static bool write_bytes(pthread_mutex_t *Mutex, SSL *ssl, void *buffer, uint16_t
+ 
+ 	if (!Ctx->ssl) return false;
+ 
++	// identifiers come from the network, one that is truncated is a wrong one
++	if (dest && strlen(dest) >= sizeof(message.destination_id)) return false;
++	if (dest) strcpy(message.destination_id, dest);
++	strlcpy_x(message.namespace, ns, sizeof(message.namespace));
++
+ 	va_start(args, payload);
++	int size = vsnprintf(message.payload_utf8, sizeof(message.payload_utf8), payload, args);
++	va_end(args);
++
++	if (size < 0 || size >= (int) sizeof(message.payload_utf8)) {
++		LOG_ERROR("[%p]: Cast message is too long (%d)", Ctx->ssl, size);
++		return false;
++	}
+ 
+-	if (dest) strcpy(message.destination_id, dest);
+-	strcpy(message.namespace, ns);
+-	len = vsprintf(message.payload_utf8, payload, args);
+ 	message.has_payload_utf8 = true;
+ 	if ((buffer = malloc(buffer_len)) == NULL) return false;
+ 	stream = pb_ostream_from_buffer(buffer, buffer_len);
+ 	status = pb_encode(&stream, CastMessage_fields, &message);
+-	len = bswap32(stream.bytes_written);
++	len = bswap32((uint32_t) stream.bytes_written);
+ 
+-	status &= write_bytes(&Ctx->sslMutex, Ctx->ssl, &len, 4);
+-	status &= write_bytes(&Ctx->sslMutex, Ctx->ssl, buffer, stream.bytes_written);
++	status = status && write_bytes(&Ctx->sslMutex, Ctx->ssl, &len, 4) &&
++			 write_bytes(&Ctx->sslMutex, Ctx->ssl, buffer, stream.bytes_written);
+ 
+ 	free(buffer);
+ 
+@@ -130,7 +140,7 @@ static bool write_bytes(pthread_mutex_t *Mutex, SSL *ssl, void *buffer, uint16_t
+ }
+ 
+ /*----------------------------------------------------------------------------*/
+-static bool DecodeCastMessage(uint8_t *buffer, uint16_t len, CastMessage *msg) {
++static bool DecodeCastMessage(uint8_t *buffer, uint32_t len, CastMessage *msg) {
+ 	CastMessage message = CastMessage_init_zero;
+ 	pb_istream_t stream = pb_istream_from_buffer(buffer, len);
+ 
+@@ -148,9 +158,9 @@ static bool GetNextMessage(pthread_mutex_t *Mutex, SSL *ssl, CastMessage *messag
+ 	if (!ssl || !read_bytes(Mutex, ssl, &len, 4)) return false;
+ 
+ 	len = bswap32(len);
+-	if ((buf = malloc(len)) == NULL) return false;
+-	bool status = read_bytes(Mutex, ssl, buf, len);
+-	status &= DecodeCastMessage(buf, len, message);
++	// limit of the protocol
++	if (!len || len > MAX_CAST_MESSAGE || (buf = malloc(len)) == NULL) return false;
++	bool status = read_bytes(Mutex, ssl, buf, len) && DecodeCastMessage(buf, len, message);
+ 
+ 	free(buf);
+ 	return status;
+@@ -207,7 +217,8 @@ bool LaunchReceiver(tCastCtx *Ctx) {
+ /*----------------------------------------------------------------------------*/
+ bool CastConnect(struct sCastCtx *Ctx) {
+ 	int err;
+-	struct sockaddr_in addr;
++	struct sockaddr_in addr = { 0 };
++	struct timeval timeout = { 5, 0 };
+ 
+ 	pthread_mutex_lock(&Ctx->Mutex);
+ 
+@@ -234,14 +245,18 @@ bool CastConnect(struct sCastCtx *Ctx) {
+ 	}
+ 
+ 	set_block(Ctx->sock);
++	// a peer that goes silent must not hold the locks forever
++	setsockopt(Ctx->sock, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
++	setsockopt(Ctx->sock, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout));
+ 	SSL_set_fd(Ctx->ssl, Ctx->sock);
+ 
+-	if (SSL_connect(Ctx->ssl)) {
++	if ((err = SSL_connect(Ctx->ssl)) == 1) {
+ 		LOG_INFO("[%p]: SSL connection opened [%p]", Ctx->owner, Ctx->ssl);
+ 	}
+ 	else {
+ 		err = SSL_get_error(Ctx->ssl,err);
+ 		LOG_ERROR("[%p]: Cannot open SSL connection (%d)", Ctx->owner, err);
++		SSL_clear(Ctx->ssl);
+ 		closesocket(Ctx->sock);
+ 		pthread_mutex_unlock(&Ctx->Mutex);
+ 		return false;
+@@ -273,7 +288,10 @@ void CastDisconnect(struct sCastCtx *Ctx) {
+ 	Ctx->Status = CAST_DISCONNECTED;
+ 	NFREE(Ctx->sessionId);
+ 	NFREE(Ctx->transportId);
+-	queue_flush(&Ctx->eventQueue);
++	json_t *event;
++	pthread_mutex_lock(&Ctx->eventMutex);
++	while ((event = queue_extract(&Ctx->eventQueue)) != NULL) json_decref(event);
++	pthread_mutex_unlock(&Ctx->eventMutex);
+ 	CastQueueFlush(&Ctx->reqQueue);
+ 
+ 	SSL_shutdown(Ctx->ssl);
+@@ -300,9 +318,8 @@ void *CreateCastDevice(void *owner, bool group, uint32_t caps, bool stopReceiver
+ 	pthread_mutexattr_t mutexAttr;
+ 
+ 	if (!glSSLctx) {
+-		const SSL_METHOD* method = SSLv23_client_method();
+-		glSSLctx = SSL_CTX_new(method);
+-		SSL_CTX_set_options(glSSLctx, SSL_OP_NO_SSLv2);
++		glSSLctx = SSL_CTX_new(TLS_client_method());
++		SSL_CTX_set_min_proto_version(glSSLctx, TLS1_2_VERSION);
+ 		atexit(CastExit);
+ 	}
+ 
+@@ -332,6 +349,8 @@ void *CreateCastDevice(void *owner, bool group, uint32_t caps, bool stopReceiver
+ 	pthread_mutex_init(&Ctx->sslMutex, 0);
+ 	pthread_cond_init(&Ctx->eventCond, 0);
+ 
++	// set here, a thread that starts late would otherwise undo a stop
++	Ctx->running	= true;
+ 	pthread_create(&Ctx->Thread, NULL, &CastSocketThread, Ctx);
+ 	pthread_create(&Ctx->PingThread, NULL, &CastPingThread, Ctx);
+ 
+@@ -382,6 +401,7 @@ void DeleteCastDevice(struct sCastCtx *Ctx) {
+ 	pthread_mutex_destroy(&Ctx->sslMutex);
+ 
+ 	LOG_INFO("[%p]: Cast device stopped", Ctx->owner);
++	pthread_mutex_destroy(&Ctx->Mutex);
+ 	SSL_free(Ctx->ssl);
+ 	free(Ctx);
+ }
+@@ -538,8 +558,6 @@ static void *CastPingThread(void *args) {
+ 	tCastCtx *Ctx = (tCastCtx*) args;
+ 	uint32_t last = gettime_ms();
+ 
+-	Ctx->running = true;
+-
+ 	while (Ctx->running) {
+ 		uint32_t now = gettime_ms();
+ 
+@@ -580,8 +598,6 @@ static void *CastSocketThread(void *args) {
+ 	json_t *root, *val;
+ 	json_error_t  error;
+ 
+-	Ctx->running = true;
+-
+ 	while (Ctx->running) {
+ 		int requestId = 0;
+ 		bool forward = true;
+@@ -601,7 +617,10 @@ static void *CastSocketThread(void *args) {
+ 		}
+ 
+ 		root = json_loads(Message.payload_utf8, 0, &error);
+-		LOG_SDEBUG("[%p]: %s", Ctx->owner, json_dumps(root, JSON_ENCODE_ANY | JSON_INDENT(1)));
++		if (!root) continue;
++
++		// "str" belongs to it and is used until the end of the iteration
++		json_incref(root);
+ 
+ 		val = json_object_get(root, "requestId");
+ 		if (json_is_integer(val)) requestId = json_integer_value(val);
+@@ -712,6 +731,8 @@ static void *CastSocketThread(void *args) {
+ 			pthread_cond_signal(&Ctx->eventCond);
+ 			pthread_mutex_unlock(&Ctx->eventMutex);
+ 		}
++
++		json_decref(root);
+ 	}
+ 
+ #ifdef OPENSSL_NO_DEPRECATED_1_1_0
+diff --git a/aircast/src/config_cast.c b/aircast/src/config_cast.c
+index ee8e280..12a4739 100644
+--- a/aircast/src/config_cast.c
++++ b/aircast/src/config_cast.c
+@@ -52,20 +52,20 @@ void SaveConfig(char *name, void *ref, bool full) {
+ 		common = (IXML_Node*) XMLAddNode(doc, root, "common", NULL);
+ 	}
+ 
+-	XMLUpdateNode(doc, root, false, "main_log", level2debug(main_loglevel));
+-	XMLUpdateNode(doc, root, false, "cast_log", level2debug(cast_loglevel));
+-	XMLUpdateNode(doc, root, false, "util_log", level2debug(util_loglevel));
++	XMLUpdateNode(doc, root, false, "main_log", "%s", level2debug(main_loglevel));
++	XMLUpdateNode(doc, root, false, "cast_log", "%s", level2debug(cast_loglevel));
++	XMLUpdateNode(doc, root, false, "util_log", "%s", level2debug(util_loglevel));
+ 	XMLUpdateNode(doc, root, false, "log_limit", "%d", (int32_t) glLogLimit);
+ 	XMLUpdateNode(doc, root, false, "max_players", "%d", (int) glMaxDevices);
+ 	XMLUpdateNode(doc, root, false, "ports", "%hu:%hu", glPortBase, glPortRange);
+-	XMLUpdateNode(doc, root, false, "binding", glBinding);
++	XMLUpdateNode(doc, root, false, "binding", "%s", glBinding);
+ 
+ 	XMLUpdateNode(doc, common, false, "enabled", "%d", (int) glMRConfig.Enabled);
+ 	XMLUpdateNode(doc, common, false, "stop_receiver", "%d", (int) glMRConfig.StopReceiver);
+ 	XMLUpdateNode(doc, common, false, "media_volume", "%0.4lf", glMRConfig.MediaVolume);
+-	XMLUpdateNode(doc, common, false, "latency", glMRConfig.Latency);
++	XMLUpdateNode(doc, common, false, "latency", "%s", glMRConfig.Latency);
+ 	XMLUpdateNode(doc, common, false, "drift", "%d", glMRConfig.Drift);
+-	XMLUpdateNode(doc, common, false, "codec", glMRConfig.Codec);
++	XMLUpdateNode(doc, common, false, "codec", "%s", glMRConfig.Codec);
+ 	XMLUpdateNode(doc, common, false, "metadata", "%d", glMRConfig.Metadata);
+ 	XMLUpdateNode(doc, common, false, "flush", "%d", glMRConfig.Flush);
+ 	XMLUpdateNode(doc, common, false, "artwork", "%s", glMRConfig.ArtWork);
+@@ -126,13 +126,13 @@ static void LoadConfigItem(tMRConfig *Conf, char *name, char *val) {
+ 	if (!strcmp(name, "enabled")) Conf->Enabled = atol(val);
+ 	if (!strcmp(name, "stop_receiver")) Conf->StopReceiver = atol(val);
+ 	if (!strcmp(name, "media_volume")) Conf->MediaVolume = atof(val);
+-	if (!strcmp(name, "codec")) strcpy(Conf->Codec, val);
++	if (!strcmp(name, "codec")) strlcpy_x(Conf->Codec, val, sizeof(Conf->Codec));
+ 	if (!strcmp(name, "metadata")) Conf->Metadata = atoi(val);
+ 	if (!strcmp(name, "flush")) Conf->Flush = atoi(val);
+-	if (!strcmp(name, "artwork")) strcpy(Conf->ArtWork, val);
+-	if (!strcmp(name, "latency")) strcpy(Conf->Latency, val);
++	if (!strcmp(name, "artwork")) strlcpy_x(Conf->ArtWork, val, sizeof(Conf->ArtWork));
++	if (!strcmp(name, "latency")) strlcpy_x(Conf->Latency, val, sizeof(Conf->Latency));
+ 	if (!strcmp(name, "drift")) Conf->Drift = atoi(val);
+-	if (!strcmp(name, "name")) strcpy(Conf->Name, val);
++	if (!strcmp(name, "name")) strlcpy_x(Conf->Name, val, sizeof(Conf->Name));
+ 	if (!strcmp(name, "mac"))  {
+ 		unsigned mac[6];
+ 		// seems to be a Windows scanf buf, cannot support %hhx
+@@ -151,7 +151,7 @@ static void LoadGlobalItem(char *name, char *val) {
+ 	if (!strcmp(name, "log_limit")) glLogLimit = atol(val);
+ 	if (!strcmp(name, "max_players")) glMaxDevices = atol(val);
+ 	if (!strcmp(name, "ports")) sscanf(val, "%hu:%hu", &glPortBase, &glPortRange);
+-	if (!strcmp(name, "binding")) strcpy(glBinding, val);
++	if (!strcmp(name, "binding")) strlcpy_x(glBinding, val, sizeof(glBinding));
+  }
+ 
+ 
+diff --git a/airupnp/src/airupnp.c b/airupnp/src/airupnp.c
+index f3e31f4..6f0cc61 100644
+--- a/airupnp/src/airupnp.c
++++ b/airupnp/src/airupnp.c
+@@ -18,7 +18,6 @@
+ #include "ixmlextra.h"
+ #include "airupnp.h"
+ #include "mdnssvc.h"
+-#include "upnpdebug.h"
+ 
+ #include "cross_ssl.h"
+ #include "cross_net.h"
+@@ -209,6 +208,7 @@ static char license[] =
+ /*----------------------------------------------------------------------------*/
+ static 	void*	MRThread(void *args);
+ static 	void*	UpdateThread(void *args);
++static 	void 	CreateRaop(struct sMR *Device);
+ static 	bool 	AddMRDevice(struct sMR *Device, char * UDN, IXML_Document *DescDoc,	const char *location);
+ static	bool 	isExcluded(char *Model, char *ModelNumber);
+ static bool 	Start(bool cold);
+@@ -472,7 +472,10 @@ int ActionHandler(Upnp_EventType EventType, const void *Event, void *Cookie) {
+ 			char* r;;
+ 			
+ 			p = CURL2Device(UpnpActionComplete_get_CtrlUrl(Event));
+-			if (!CheckAndLock(p)) return 0;
++			if (!CheckAndLock(p)) {
++				recurse--;
++				return 0;
++			}
+ 
+ 			LOG_SDEBUG("[%p]: ac %i %s (cookie %p)", p, EventType, UpnpString_get_String(UpnpActionComplete_get_CtrlUrl(Event)));
+ 
+@@ -575,6 +578,9 @@ int MasterHandler(Upnp_EventType EventType, const void *_Event, void *Cookie) {
+ 			// probably not needed now as the search happens often enough and alive comes from many other devices
+ 			break;
+ 		case UPNP_DISCOVERY_SEARCH_RESULT: {
++			// only the configured speaker is ever asked for a description
++			if (!bridge_speaker_url_allowed(UpnpString_get_String(UpnpDiscovery_get_Location(_Event)))) break;
++
+ 			tUpdate *Update = malloc(sizeof(tUpdate));
+ 
+ 			Update->Type = DISCOVERY;
+@@ -683,6 +689,16 @@ static void FreeUpdate(void *_Item) {
+ 	free(Item);
+ }
+ 
++/*----------------------------------------------------------------------------*/
++static void CreateRaop(struct sMR *Device) {
++	Device->Raop = raopsr_create(glHost, glmDNSServer, Device->Config.Name,
++		   "airupnp", Device->Config.mac, Device->Config.Codec,
++		   Device->Config.Metadata, Device->Config.Drift, Device->Config.Flush,
++		   Device->Config.Latency, Device,
++		   HandleRAOP, HandleHTTP, glPortBase, glPortRange,
++		   Device->Config.HTTPLength ? Device->Config.HTTPLength : HTTP_FIXED_LENGTH);
++}
++
+ /*----------------------------------------------------------------------------*/
+ static void *UpdateThread(void *args) {
+ 	while (glMainRunning) {
+@@ -690,7 +706,8 @@ static void *UpdateThread(void *args) {
+ 		bool Updated = false;
+ 
+ 		pthread_mutex_lock(&glUpdateMutex);
+-		pthread_cond_wait(&glUpdateCond, &glUpdateMutex);
++		// a signal sent while the queue is processed is lost, so do not rely on it
++		pthread_cond_reltimedwait(&glUpdateCond, &glUpdateMutex, 1000);
+ 		pthread_mutex_unlock(&glUpdateMutex);
+ 
+ 		for (; glMainRunning && (Update = queue_extract(&glUpdateQueue)) != NULL; queue_free_item(&glUpdateQueue, Update)) {
+@@ -711,7 +728,6 @@ static void *UpdateThread(void *args) {
+ 						if (Device->Leaving || UpnpDownloadXmlDoc(Device->DescDocURL, &DescDoc) != UPNP_E_SUCCESS) {
+ 							pthread_mutex_lock(&Device->Mutex);
+ 							LOG_INFO("[%p]: removing unresponsive player (%s)", Device, Device->Config.Name);
+-							raopsr_delete(Device->Raop);
+ 							// device's mutex returns unlocked
+ 							DelMRDevice(Device);
+ 						} else {
+@@ -768,8 +784,8 @@ static void *UpdateThread(void *args) {
+ 						LOG_DEBUG("[%p] UPnP keep alive: %s", Device, Device->Config.Name);
+ 
+ 						// check for name change
+-						UpnpDownloadXmlDoc(Update->Data, &DescDoc);
+-						if (!friendlyName) friendlyName = XMLGetFirstDocumentItem(DescDoc, "friendlyName", true);
++						if (UpnpDownloadXmlDoc(Update->Data, &DescDoc) != UPNP_E_SUCCESS) DescDoc = NULL;
++						if (!friendlyName && DescDoc) friendlyName = XMLGetFirstDocumentItem(DescDoc, "friendlyName", true);
+ 
+ 						if (friendlyName && strcmp(friendlyName, Device->friendlyName)) {
+ 							char* autoName = NULL;
+@@ -777,7 +793,7 @@ static void *UpdateThread(void *args) {
+ 							if (!strcmp(autoName, Device->Config.Name)) {
+ 								LOG_INFO("[%p]: Device name change %s %s", Device, friendlyName, Device->friendlyName);
+ 								strlcpy_x(Device->friendlyName, friendlyName, sizeof(Device->friendlyName));
+-								sprintf(Device->Config.Name, glNameFormat, friendlyName);
++								snprintf(Device->Config.Name, sizeof(Device->Config.Name), glNameFormat, friendlyName);
+ 								raopsr_update(Device->Raop, Device->Config.Name, "airupnp");
+ 								Updated = true;
+ 							}
+@@ -790,20 +806,17 @@ static void *UpdateThread(void *args) {
+ 							LOG_INFO("[%p]: Sonos %s is now master", Device, Device->Config.Name);
+ 							pthread_mutex_lock(&Device->Mutex);
+ 							Device->Master = NULL;
+-							Device->Raop = raopsr_create(glHost, glmDNSServer, Device->Config.Name,
+-								   "airupnp", Device->Config.mac, Device->Config.Codec,
+-								   Device->Config.Metadata, Device->Config.Drift, Device->Config.Flush,
+-								   Device->Config.Latency, Device,
+-								   HandleRAOP, HandleHTTP, glPortBase, glPortRange,
+-								   Device->Config.HTTPLength ? Device->Config.HTTPLength : HTTP_FIXED_LENGTH);
++							CreateRaop(Device);
+ 							pthread_mutex_unlock(&Device->Mutex);
+ 						} else if (Master && (!Device->Master || Device->Master == Device)) {
+ 							pthread_mutex_lock(&Device->Mutex);
+ 							LOG_INFO("[%p]: Sonos %s is now slave", Device, Device->Config.Name);
+ 							Device->Master = Master;
+-							raopsr_delete(Device->Raop);
++							struct raopsr_s *Raop = Device->Raop;
+ 							Device->Raop = NULL;
+ 							pthread_mutex_unlock(&Device->Mutex);
++							// its threads might be waiting for the mutex
++							raopsr_delete(Raop);
+ 						}
+ 
+ 						NFREE(friendlyName);
+@@ -826,6 +839,7 @@ static void *UpdateThread(void *args) {
+ 				ModelName = XMLGetFirstDocumentItem(DescDoc, "modelName", true);
+ 				ModelNumber = XMLGetFirstDocumentItem(DescDoc, "modelNumber", true);
+ 				UDN = XMLGetFirstDocumentItem(DescDoc, "UDN", true);
++				if (!UDN || !*UDN) goto cleanup;
+ 
+ 				// excluded device
+ 				if (isExcluded(ModelName, ModelNumber)) {
+@@ -846,14 +860,11 @@ static void *UpdateThread(void *args) {
+ 
+ 				if (AddMRDevice(Device, UDN, DescDoc, Update->Data) && !glDiscovery) {
+ 					// create a new AirPlay
+-					Device->Raop = raopsr_create(glHost, glmDNSServer, Device->Config.Name,
+-									   "airupnp", Device->Config.mac, Device->Config.Codec,
+-									   Device->Config.Metadata, Device->Config.Drift, Device->Config.Flush,
+-									   Device->Config.Latency, Device,
+-									   HandleRAOP, HandleHTTP, glPortBase, glPortRange,
+-									   Device->Config.HTTPLength ? Device->Config.HTTPLength : HTTP_FIXED_LENGTH);
++					CreateRaop(Device);
+ 					if (!Device->Raop) {
+ 						LOG_ERROR("[%p]: cannot create RAOP instance (%s)", Device, Device->Config.Name);
++						// expects the mutex locked and returns it unlocked
++						pthread_mutex_lock(&Device->Mutex);
+ 						DelMRDevice(Device);
+ 					}
+ 				}
+@@ -935,7 +946,10 @@ static bool AddMRDevice(struct sMR *Device, char *UDN, IXML_Document *DescDoc, c
+ 
+ 	// Read key elements from description document (NB: glMRConfig is fully initialized, including strings)
+ 	friendlyName = XMLGetFirstDocumentItem(DescDoc, "friendlyName", true);
+-	if (!friendlyName || !*friendlyName) friendlyName = strdup(UDN);
++	if (!friendlyName || !*friendlyName) {
++		NFREE(friendlyName);
++		friendlyName = strdup(UDN);
++	}
+ 
+ 	LOG_SDEBUG("UDN:\t%s\nFriendlyName:\t%s", UDN,  friendlyName);
+ 
+@@ -968,16 +982,16 @@ static bool AddMRDevice(struct sMR *Device, char *UDN, IXML_Document *DescDoc, c
+ 		char *ServiceId = NULL, *ServiceType = NULL;
+ 		char *EventURL = NULL, *ControlURL = NULL, *ServiceURL = NULL;
+ 
+-		strcpy(Device->Service[i].Id, "");
+ 		if (XMLFindAndParseService(DescDoc, location, cSearchedSRV[i].name, &ServiceType, &ServiceId, &EventURL, &ControlURL, &ServiceURL)) {
+ 			struct sService *s = &Device->Service[cSearchedSRV[i].idx];
+-			LOG_SDEBUG("\tservice [%s] %s %s, %s, %s", cSearchedSRV[i].name, ServiceType, ServiceId, EventURL, ControlURL);
+-
+-			strncpy(s->Id, ServiceId, RESOURCE_LENGTH-1);
+-			strncpy(s->ControlURL, ControlURL, RESOURCE_LENGTH-1);
+-			strncpy(s->EventURL, EventURL, RESOURCE_LENGTH - 1);
+-			strncpy(s->Type, ServiceType, RESOURCE_LENGTH - 1);
+-			s->TimeOut = cSearchedSRV[i].TimeOut;
++			LOG_SDEBUG("\tservice [%s] %s %s, %s, %s", cSearchedSRV[i].name, ServiceType, ServiceId ? ServiceId : "", EventURL ? EventURL : "", ControlURL ? ControlURL : "");
++
++			// a truncated URL is a different one, so leave it empty then
++			if (ServiceId) strlcpy_x(s->Id, ServiceId, sizeof(s->Id));
++			if (ControlURL && strlen(ControlURL) < sizeof(s->ControlURL)) strcpy(s->ControlURL, ControlURL);
++			if (EventURL && strlen(EventURL) < sizeof(s->EventURL)) strcpy(s->EventURL, EventURL);
++			strlcpy_x(s->Type, ServiceType, sizeof(s->Type));
++			if (*s->EventURL) s->TimeOut = cSearchedSRV[i].TimeOut;
+ 		}
+ 
+ 		NFREE(ServiceId);
+@@ -1010,8 +1024,8 @@ static bool AddMRDevice(struct sMR *Device, char *UDN, IXML_Document *DescDoc, c
+ 
+ 	Device->Running = true;
+ 	// string is already zero-terminated
+-	if (friendlyName) strncpy(Device->friendlyName, friendlyName, sizeof(Device->friendlyName) - 1);
+-	if (!*Device->Config.Name) sprintf(Device->Config.Name, glNameFormat, friendlyName);
++	strlcpy_x(Device->friendlyName, friendlyName, sizeof(Device->friendlyName));
++	if (!*Device->Config.Name) snprintf(Device->Config.Name, sizeof(Device->Config.Name), glNameFormat, friendlyName);
+ 	queue_init(&Device->ActionQueue, false, NULL);
+ 
+ 	// set protocolinfo (will be used for some HTTP response)
+@@ -1022,10 +1036,10 @@ static bool AddMRDevice(struct sMR *Device, char *UDN, IXML_Document *DescDoc, c
+ 	else Device->ProtocolInfo = "http-get:*:audio/flac:DLNA.ORG_OP=00;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=0d500000000000000000000000000000";
+ 
+ 	if (!memcmp(Device->Config.mac, "\0\0\0\0\0\0", 6)) {
+-		char ip[32];
++		char ip[32] = "";
+ 		uint32_t mac_size = 6;
+ 
+-		sscanf(location, "http://%[^:]", ip);
++		sscanf(location, "http://%31[^:/]", ip);
+ 		if (SendARP(inet_addr(ip), INADDR_ANY, Device->Config.mac, &mac_size)) {
+ 			*(uint32_t*) (Device->Config.mac + 2) = hash32(Device->UDN);
+ 			LOG_INFO("[%p]: creating MAC", Device);
+@@ -1073,7 +1087,8 @@ bool isExcluded(char *Model, char *ModelNumber) {
+ 			else return true;
+ 		}
+ 		do {
+-			sscanf(o, "%[^,]", item);
++			*item = '\0';
++			sscanf(o, "%255[^,]", item);
+ 			if (!strcmp(ModelNumber, item)) return false;
+ 			o += strlen(item);
+ 		} while (*o++);
+@@ -1082,7 +1097,8 @@ bool isExcluded(char *Model, char *ModelNumber) {
+ 
+ 	if (glExcluded && Model) {
+ 		do {
+-			sscanf(p, "%[^,]", item);
++			*item = '\0';
++			sscanf(p, "%255[^,]", item);
+ 			if (strcasestr(Model, item)) return true;
+ 			p += strlen(item);
+ 		} while (*p++);
+@@ -1090,7 +1106,8 @@ bool isExcluded(char *Model, char *ModelNumber) {
+ 
+ 	if (glExcludedModelNumber && ModelNumber) {
+ 	    do {
+-		    sscanf(q, "%[^,]", item);
++		    *item = '\0';
++			sscanf(q, "%255[^,]", item);
+ 			if (strcasestr(ModelNumber, item)) return true;
+ 		    q += strlen(item);
+ 	    } while (*q++);
+@@ -1104,7 +1121,7 @@ static bool Start(bool cold) {
+ 	char addr[128] = "";
+ 
+ 	// sscanf does not capture empty strings
+-	if (!strchr(glBinding, '?') && !sscanf(glBinding, "%[^:]:%hu", addr, &glPort)) sscanf(glBinding, ":%hu", &glPort);
++	if (!strchr(glBinding, '?') && !sscanf(glBinding, "%127[^:]:%hu", addr, &glPort)) sscanf(glBinding, ":%hu", &glPort);
+ 	
+ 	char* iface = NULL;
+ 	glHost = get_interface(addr, &iface, NULL);
+@@ -1115,7 +1132,6 @@ static bool Start(bool cold) {
+ 		return false;
+ 	}
+ 
+-	UpnpSetLogLevel(UPNP_CRITICAL);
+ 	// only set iface name if it's a name
+ 	int rc = UpnpInit2(iface, glPort);
+ 
+@@ -1156,12 +1172,9 @@ static bool Start(bool cold) {
+ 		goto Error;
+ 	}
+ 
+-	glPicoPort = glPortBase;
+-	http_pico_init(glHost, &glPicoPort, glPicoPort ? glPortRange : 1);
+-	LOG_INFO("Starting pico HTTP server on port %hu", glPicoPort);
+-
+ 	char hostname[STR_LEN];
+-	gethostname(hostname, sizeof(hostname));
++	if (gethostname(hostname, sizeof(hostname) - sizeof(".local"))) strcpy(hostname, "airconnect");
++	hostname[sizeof(hostname) - sizeof(".local")] = '\0';
+ 	strcat(hostname, ".local");
+ 	if ((glmDNSServer = mdnsd_start(glHost, false)) == NULL) goto Error;
+ 	mdnsd_set_hostname(glmDNSServer, hostname, glHost);
+@@ -1201,12 +1214,12 @@ static bool Stop(bool exit) {
+ 		UpnpUnRegisterClient(glControlPointHandle);
+ 		UpnpFinish();
+ 
+-		pthread_mutex_destroy(&glUpdateMutex);
+-		pthread_cond_destroy(&glUpdateCond);
+-
+ 		// remove discovered items
+ 		queue_flush(&glUpdateQueue);
+ 
++		pthread_mutex_destroy(&glUpdateMutex);
++		pthread_cond_destroy(&glUpdateCond);
++
+ 		// stop broadcasting devices
+ 		mdnsd_stop(glmDNSServer);
+ 	} else {
+@@ -1223,9 +1236,6 @@ static bool Stop(bool exit) {
+ 		// these are for sure unused now that libupnp cannot signal anything
+ 		for (i = 0; i < glMaxDevices; i++) pthread_mutex_destroy(&glMRDevices[i].Mutex);
+ 
+-		// terminate pico http server
+-		http_pico_close();
+-
+ 		if (glConfigID) ixmlDocument_free(glConfigID);
+ 		netsock_close();
+ 		cross_ssl_free();
+@@ -1276,7 +1286,7 @@ bool ParseArgs(int argc, char **argv) {
+ 
+ 		switch (opt[0]) {
+ 		case 'b':
+-			strcpy(glBinding, optarg);
++			strlcpy_x(glBinding, optarg, sizeof(glBinding));
+ 			break;
+ 		case 'a':
+ 			sscanf(optarg, "%hu:%hu", &glPortBase, &glPortRange);
+@@ -1285,13 +1295,13 @@ bool ParseArgs(int argc, char **argv) {
+ 			glLogFile = optarg;
+ 			break;
+ 		case 'c':
+-			strcpy(glMRConfig.Codec, optarg);
++			strlcpy_x(glMRConfig.Codec, optarg, sizeof(glMRConfig.Codec));
+ 			break;
+ 		case 'u':
+ 			glMRConfig.UPnPMax = atoi(optarg);
+ 			break;
+ 		case 'i':
+-			strcpy(glConfigName, optarg);
++			strlcpy_x(glConfigName, optarg, sizeof(glConfigName));
+ 			glDiscovery = true;
+ 			break;
+ 		case 'I':
+@@ -1307,7 +1317,7 @@ bool ParseArgs(int argc, char **argv) {
+ 			glNameFormat = optarg;
+ 			break;
+ 		case 'S':
+-			strcpy(glMRConfig.StreamType, optarg);
++			strlcpy_x(glMRConfig.StreamType, optarg, sizeof(glMRConfig.StreamType));
+ 			break;
+ 		case 'k':
+ 			glGracefullShutdown = false;
+@@ -1325,7 +1335,7 @@ bool ParseArgs(int argc, char **argv) {
+ 			glIncludedModelNumbers = optarg;
+ 			break;
+ 		case 'l':
+-			strcpy(glMRConfig.Latency, optarg);
++			strlcpy_x(glMRConfig.Latency, optarg, sizeof(glMRConfig.Latency));
+ 			break;
+ 		case 'g':
+ 			glMRConfig.HTTPLength = atoi(optarg);
+@@ -1390,12 +1400,15 @@ int main(int argc, char *argv[]) {
+ 	// otherwise some atof/strtod fail with '.'
+ 	setlocale(LC_NUMERIC, "C");
+ 
++	// refuse to run without knowing who may use the bridge
++	if (!bridge_policy_load()) exit(1);
++
+ 	netsock_init();
+ 
+ 	// first try to find a config file on the command line
+-	for (int i = 1; i < argc; i++) {
++	for (int i = 1; i < argc - 1; i++) {
+ 		if (!strcmp(argv[i], "-x")) {
+-			strcpy(glConfigName, argv[i+1]);
++			strlcpy_x(glConfigName, argv[i+1], sizeof(glConfigName));
+ 		}
+ 	}
+ 
+@@ -1452,6 +1465,17 @@ int main(int argc, char *argv[]) {
+ 		}
+ 	}
+ 
++	// signals are awaited by the main loop: stopping needs locks and joins
++	// threads, none of which a handler is allowed to do
++	sigset_t signals;
++	bool waitSignals = !glInteractive;
++	sigemptyset(&signals);
++	sigaddset(&signals, SIGINT);
++	sigaddset(&signals, SIGTERM);
++	sigaddset(&signals, SIGQUIT);
++	sigaddset(&signals, SIGHUP);
++	if (waitSignals) pthread_sigmask(SIG_BLOCK, &signals, NULL);
++
+ 	if (!Start(true)) {
+ 		LOG_ERROR("Cannot start", NULL);
+ 		exit(1);
+@@ -1472,6 +1496,11 @@ int main(int argc, char *argv[]) {
+ #if WIN
+ 			Sleep(INFINITE);
+ #else
++			if (waitSignals) {
++				int signum;
++				while (sigwait(&signals, &signum));
++				break;
++			}
+ 			pause();
+ #endif
+ 		}
+@@ -1528,5 +1557,5 @@ int main(int argc, char *argv[]) {
+ 	Stop(true);
+ 	LOG_INFO("all done", NULL);
+ 
+-	return true;
++	return 0;
+ }
+diff --git a/airupnp/src/airupnp.h b/airupnp/src/airupnp.h
+index 6658813..f2c000c 100644
+--- a/airupnp/src/airupnp.h
++++ b/airupnp/src/airupnp.h
+@@ -20,8 +20,9 @@
+ #include "raop_server.h"
+ #include "cross_util.h"
+ #include "metadata.h"
++#include "bridge_policy.h"
+ 
+-#define VERSION "v1.12.8 ("__DATE__" @ "__TIME__")"
++#define VERSION "v1.12.8-reflow"
+ 
+ /*----------------------------------------------------------------------------*/
+ /* typedefs */
+diff --git a/airupnp/src/avt_util.c b/airupnp/src/avt_util.c
+index 4834a8d..9c7fb04 100644
+--- a/airupnp/src/avt_util.c
++++ b/airupnp/src/avt_util.c
+@@ -23,6 +23,9 @@ WARNING
+ extern log_level	upnp_loglevel;
+ static log_level 	*loglevel = &upnp_loglevel;
+ 
++// a value is never used as a format and might be missing
++#define STR(s) ((s) ? (s) : "")
++
+ static char *CreateDIDL(char *URI, char *ProtInfo, struct metadata_s *MetaData, struct sMRConfig *Config);
+ 
+ /*----------------------------------------------------------------------------*/
+@@ -260,7 +263,7 @@ int CtrlGetGroupVolume(struct sMR *Device) {
+ 
+ 	if (ActionNode) ixmlDocument_free(ActionNode);
+ 
+-	char *Item = XMLGetFirstDocumentItem(Response, "CurrentVolume", true);
++	char *Item = Response ? XMLGetFirstDocumentItem(Response, "CurrentVolume", true) : NULL;
+ 	if (Response) ixmlDocument_free(Response);
+ 
+ 	// master / slave relation might not be set yet, so GetGroupVolume will fail
+@@ -343,36 +346,36 @@ char *CreateDIDL(char *URI, char *ProtoInfo, struct metadata_s *MetaData, struct
+ 		div_t duration 	= div(MetaData->duration, 1000);
+ 
+ 		if (Config->SendMetaData) {
+-			XMLAddNode(doc, node, "dc:title", MetaData->title);
+-			XMLAddNode(doc, node, "dc:creator", MetaData->artist);
+-			XMLAddNode(doc, node, "upnp:genre", MetaData->genre);
+-			XMLAddNode(doc, node, "upnp:artist", MetaData->artist);
+-			XMLAddNode(doc, node, "upnp:album", MetaData->album);
++			XMLAddNode(doc, node, "dc:title", "%s", STR(MetaData->title));
++			XMLAddNode(doc, node, "dc:creator", "%s", STR(MetaData->artist));
++			XMLAddNode(doc, node, "upnp:genre", "%s", STR(MetaData->genre));
++			XMLAddNode(doc, node, "upnp:artist", "%s", STR(MetaData->artist));
++			XMLAddNode(doc, node, "upnp:album", "%s", STR(MetaData->album));
+ 			if (MetaData->track) XMLAddNode(doc, node, "upnp:originalTrackNumber", "%d", MetaData->track);
+ 			if (MetaData->disc) XMLAddNode(doc, node, "upnp:originalDiscNumber", "%d", MetaData->disc);
+ 			if (MetaData->artwork) XMLAddNode(doc, node, "upnp:albumArtURI", "%s", MetaData->artwork);
+ 		}
+ 
+ 		XMLAddNode(doc, node, "upnp:class", "object.item.audioItem.musicTrack");
+-		node = XMLAddNode(doc, node, "res", URI);
++		node = XMLAddNode(doc, node, "res", "%s", STR(URI));
+ 		XMLAddAttribute(doc, node, "duration", "%1d:%02d:%02d.%03d",
+ 						duration.quot/3600, (duration.quot % 3600) / 60,
+ 						duration.quot % 60, duration.rem);
+ 	} else {
+ 		if (Config->SendMetaData) {
+-			XMLAddNode(doc, node, "dc:title", MetaData->remote_title);
++			XMLAddNode(doc, node, "dc:title", "%s", STR(MetaData->remote_title));
+ 			XMLAddNode(doc, node, "dc:creator", "");
+ 			XMLAddNode(doc, node, "upnp:album", "");
+-			XMLAddNode(doc, node, "upnp:channelName", MetaData->remote_title);
++			XMLAddNode(doc, node, "upnp:channelName", "%s", STR(MetaData->remote_title));
+ 			XMLAddNode(doc, node, "upnp:channelNr", "%d", MetaData->track);
+ 			if (MetaData->artwork) XMLAddNode(doc, node, "upnp:albumArtURI", "%s", MetaData->artwork);
+ 		}
+ 
+ 		XMLAddNode(doc, node, "upnp:class", "object.item.audioItem.audioBroadcast");
+-		node = XMLAddNode(doc, node, "res", URI);
++		node = XMLAddNode(doc, node, "res", "%s", STR(URI));
+ 	}
+ 
+-	XMLAddAttribute(doc, node, "protocolInfo", ProtoInfo);
++	XMLAddAttribute(doc, node, "protocolInfo", "%s", STR(ProtoInfo));
+ 
+ 	// set optional parameters if we have them all (only happens with pcm)
+ 	if (MetaData->sample_rate && MetaData->sample_size && MetaData->channels) {
+diff --git a/airupnp/src/config_upnp.c b/airupnp/src/config_upnp.c
+index 1bb90a4..2d529b1 100644
+--- a/airupnp/src/config_upnp.c
++++ b/airupnp/src/config_upnp.c
+@@ -50,13 +50,13 @@ void SaveConfig(char *name, void *ref, bool full) {
+ 		common = (IXML_Node*) XMLAddNode(doc, root, "common", NULL);
+ 	}
+ 
+-	XMLUpdateNode(doc, root, false, "main_log",level2debug(main_loglevel));
+-	XMLUpdateNode(doc, root, false, "upnp_log",level2debug(upnp_loglevel));
+-	XMLUpdateNode(doc, root, false, "util_log",level2debug(util_loglevel));
+-	XMLUpdateNode(doc, root, false, "raop_log",level2debug(raop_loglevel));
++	XMLUpdateNode(doc, root, false, "main_log", "%s", level2debug(main_loglevel));
++	XMLUpdateNode(doc, root, false, "upnp_log", "%s", level2debug(upnp_loglevel));
++	XMLUpdateNode(doc, root, false, "util_log", "%s", level2debug(util_loglevel));
++	XMLUpdateNode(doc, root, false, "raop_log", "%s", level2debug(raop_loglevel));
+ 	XMLUpdateNode(doc, root, false, "log_limit", "%d", (int32_t) glLogLimit);
+ 	XMLUpdateNode(doc, root, false, "max_players", "%d", (int) glMaxDevices);
+-	XMLUpdateNode(doc, root, false, "binding", glBinding);
++	XMLUpdateNode(doc, root, false, "binding", "%s", glBinding);
+ 	XMLUpdateNode(doc, root, false, "ports", "%hu:%hu", glPortBase, glPortRange);
+ 
+ 	XMLUpdateNode(doc, common, false, "enabled", "%d", (int) glMRConfig.Enabled);
+@@ -64,11 +64,11 @@ void SaveConfig(char *name, void *ref, bool full) {
+ 	XMLUpdateNode(doc, common, false, "http_length", "%d", glMRConfig.HTTPLength);
+ 	XMLUpdateNode(doc, common, false, "stream_type", "%s", glMRConfig.StreamType);
+ 	XMLUpdateNode(doc, common, false, "upnp_max", "%d", glMRConfig.UPnPMax);
+-	XMLUpdateNode(doc, common, false, "codec", glMRConfig.Codec);
++	XMLUpdateNode(doc, common, false, "codec", "%s", glMRConfig.Codec);
+ 	XMLUpdateNode(doc, common, false, "metadata", "%d", glMRConfig.Metadata);
+ 	XMLUpdateNode(doc, common, false, "flush", "%d", glMRConfig.Flush);
+ 	XMLUpdateNode(doc, common, false, "artwork", "%s", glMRConfig.ArtWork);
+-	XMLUpdateNode(doc, common, false, "latency", glMRConfig.Latency);
++	XMLUpdateNode(doc, common, false, "latency", "%s", glMRConfig.Latency);
+ 	XMLUpdateNode(doc, common, false, "drift", "%d", glMRConfig.Drift);
+ 
+ 	// mutex is locked here so no risk of a player being destroyed in our back
+@@ -129,16 +129,16 @@ static void LoadConfigItem(tMRConfig *Conf, char *name, char *val) {
+ 	if (!strcmp(name, "enabled")) Conf->Enabled = atoi(val);
+ 	if (!strcmp(name, "max_volume")) Conf->MaxVolume = atoi(val);
+ 	if (!strcmp(name, "http_length")) Conf->HTTPLength = atoi(val);
+-	if (!strcmp(name, "stream_type")) strcpy(Conf->StreamType, val);
++	if (!strcmp(name, "stream_type")) strlcpy_x(Conf->StreamType, val, sizeof(Conf->StreamType));
+ 	if (!strcmp(name, "upnp_max")) Conf->UPnPMax = atoi(val);
+ 	if (!strcmp(name, "use_flac")) strcpy(Conf->Codec, "flac");  // temporary
+-	if (!strcmp(name, "codec")) strcpy(Conf->Codec, val);
++	if (!strcmp(name, "codec")) strlcpy_x(Conf->Codec, val, sizeof(Conf->Codec));
+ 	if (!strcmp(name, "metadata")) Conf->Metadata = atoi(val);
+ 	if (!strcmp(name, "flush")) Conf->Flush = atoi(val);
+-	if (!strcmp(name, "artwork")) strcpy(Conf->ArtWork, val);
+-	if (!strcmp(name, "latency")) strcpy(Conf->Latency, val);
++	if (!strcmp(name, "artwork")) strlcpy_x(Conf->ArtWork, val, sizeof(Conf->ArtWork));
++	if (!strcmp(name, "latency")) strlcpy_x(Conf->Latency, val, sizeof(Conf->Latency));
+ 	if (!strcmp(name, "drift")) Conf->Drift = atoi(val);
+-	if (!strcmp(name, "name")) strcpy(Conf->Name, val);
++	if (!strcmp(name, "name")) strlcpy_x(Conf->Name, val, sizeof(Conf->Name));
+ 	if (!strcmp(name, "mac"))  {
+ 		unsigned mac[6];
+ 		int i;
+@@ -158,7 +158,7 @@ static void LoadGlobalItem(char *name, char *val) {
+ 	if (!strcmp(name, "raop_log")) raop_loglevel = debug2level(val);
+ 	if (!strcmp(name, "log_limit")) glLogLimit = atol(val);
+ 	if (!strcmp(name, "max_players")) glMaxDevices = atol(val);
+-	if (!strcmp(name, "binding")) strcpy(glBinding, val);
++	if (!strcmp(name, "binding")) strlcpy_x(glBinding, val, sizeof(glBinding));
+ 	if (!strcmp(name, "ports")) sscanf(val, "%hu:%hu", &glPortBase, &glPortRange);
+  }
+ 
+diff --git a/airupnp/src/mr_util.c b/airupnp/src/mr_util.c
+index 7cdecaa..9135090 100644
+--- a/airupnp/src/mr_util.c
++++ b/airupnp/src/mr_util.c
+@@ -50,8 +50,8 @@ int CalcGroupVolume(struct sMR *Device) {
+ /*----------------------------------------------------------------------------*/
+ struct sMR *GetMaster(struct sMR *Device, char **Name)
+ {
+-	IXML_Document *ActionNode = NULL, *Response;
+-	char *Body;
++	IXML_Document *ActionNode = NULL, *Response = NULL;
++	char *Body = NULL;
+ 	struct sMR *Master = NULL;
+ 	struct sService *Service = &Device->Service[TOPOLOGY_IDX];
+ 	bool done = false;
+@@ -65,10 +65,12 @@ struct sMR *GetMaster(struct sMR *Device, char **Name)
+ 
+ 	if (ActionNode) ixmlDocument_free(ActionNode);
+ 
+-	Body = XMLGetFirstDocumentItem(Response, "ZoneGroupState", true);
+-	if (Response) ixmlDocument_free(Response);
++	if (Response) {
++		Body = XMLGetFirstDocumentItem(Response, "ZoneGroupState", true);
++		ixmlDocument_free(Response);
++	}
+ 
+-	Response = ixmlParseBuffer(Body);
++	Response = Body ? ixmlParseBuffer(Body) : NULL;
+ 	NFREE(Body);
+ 
+ 	if (Response) {
+@@ -77,7 +79,7 @@ struct sMR *GetMaster(struct sMR *Device, char **Name)
+ 		bool inGroup = false;
+ 		int i;
+ 
+-		sscanf(Device->UDN, "uuid:%s", myUUID);
++		sscanf(Device->UDN, "uuid:%249s", myUUID);
+ 
+ 		/* Only the coordinator of the group *we* belong to can be our master.
+ +		   Scanning every group's coordinator against every known device (as was
+@@ -88,11 +90,11 @@ struct sMR *GetMaster(struct sMR *Device, char **Name)
+ 		for (i = 0; !inGroup && GroupList && i < (int)ixmlNodeList_length(GroupList); i++) {
+ 			IXML_Node* Group = ixmlNodeList_item(GroupList, i);
+ 			const char* Coordinator = ixmlElement_getAttribute((IXML_Element*)Group, "Coordinator");
+-			IXML_NodeList* MemberList = ixmlDocument_getElementsByTagName((IXML_Document*)Group, "ZoneGroupMember");
++			IXML_NodeList* MemberList = ixmlElement_getElementsByTagName((IXML_Element*)Group, "ZoneGroupMember");
+ 			int j;
+ 
+ 			// are we a member of this group?
+-			for (j = 0; !inGroup && j < (int)ixmlNodeList_length(MemberList); j++) {
++			for (j = 0; !inGroup && MemberList && j < (int)ixmlNodeList_length(MemberList); j++) {
+ 				IXML_Node* Member = ixmlNodeList_item(MemberList, j);
+ 				const char* UUID = ixmlElement_getAttribute((IXML_Element*)Member, "UUID");
+ 				const char* ZoneName;
+@@ -121,7 +123,7 @@ struct sMR *GetMaster(struct sMR *Device, char **Name)
+ 				}
+ 			}
+ 
+-			ixmlNodeList_free(MemberList);
++			if (MemberList) ixmlNodeList_free(MemberList);
+ 		}
+ 
+ 		if (!done) {
+@@ -139,7 +141,7 @@ struct sMR *GetMaster(struct sMR *Device, char **Name)
+ 			}
+ 		}
+ 
+-		ixmlNodeList_free(GroupList);
++		if (GroupList) ixmlNodeList_free(GroupList);
+ 		ixmlDocument_free(Response);
+ 	}
+ 
+@@ -154,7 +156,6 @@ void FlushMRDevices(void) {
+ 		if (p->Running) {
+ 			// critical to stop the device otherwise libupnp might wait forever
+ 			if (p->RaopState == RAOP_PLAY) AVTStop(p);
+-			raopsr_delete(p->Raop);
+ 			// device's mutex returns unlocked
+ 			DelMRDevice(p);
+ 		} else pthread_mutex_unlock(&p->Mutex);
+@@ -177,6 +178,11 @@ void DelMRDevice(struct sMR *p) {
+ 	crossthreads_wake();
+ 
+ 	pthread_mutex_unlock(&p->Mutex);
++
++	// the threads this waits for might be blocked on the mutex we just released
++	raopsr_delete(p->Raop);
++	p->Raop = NULL;
++
+ 	pthread_join(p->Thread, NULL);
+ }
+ 
+@@ -229,7 +235,7 @@ struct sMR* UDN2Device(const char *UDN) {
+ /*----------------------------------------------------------------------------*/
+ bool CheckAndLock(struct sMR *Device) {
+ 	if (!Device) {
+-		LOG_INFO("device is NULL");
++		LOG_DEBUG("device is NULL", NULL);
+ 		return false;
+ 	}
+ 
+@@ -287,104 +293,58 @@ static IXML_NodeList *XMLGetNthServiceList(IXML_Document *doc, unsigned int n, b
+ 	return ServiceList;
+ }
+ 
++/*----------------------------------------------------------------------------*/
++static char* ResolveServiceURL(const char* base, IXML_Element* service, const char* item) {
++	char* rel = XMLGetFirstElementItem(service, item);
++	char* url = NULL;
++
++	if (rel && (url = malloc(strlen(base) + strlen(rel) + 1 + 10)) != NULL) {
++		// what is not on the configured speaker is never contacted
++		if (UpnpResolveURL(base, rel, url) != UPNP_E_SUCCESS || !bridge_speaker_url_allowed(url)) {
++			LOG_ERROR("ignoring %s", item);
++			NFREE(url);
++		}
++	}
++
++	NFREE(rel);
++	return url;
++}
++
+ /*----------------------------------------------------------------------------*/
+ int XMLFindAndParseService(IXML_Document* DescDoc, const char* location,
+ 	const char* serviceTypeBase, char** serviceType, char** serviceId, 
+ 	char** eventURL, char** controlURL, char** serviceURL) {
+ 	int found = 0;
+-	int ret;
+-	const char* base = NULL;
+ 	bool contd = true;
+ 
+-	char* baseURL = XMLGetFirstDocumentItem(DescDoc, "URLBase", true);
+-	if (baseURL) base = baseURL;
+-	else base = location;
+-
+-	for (unsigned int sindex = 0; contd; sindex++) {
+-		char* tempServiceType = NULL;
+-		char* relcontrolURL = NULL;
+-		char* releventURL = NULL;
+-		IXML_Element* service = NULL;
+-		IXML_NodeList* serviceList = NULL;
+-
+-		if ((serviceList = XMLGetNthServiceList(DescDoc, sindex, &contd)) == NULL) continue;
+-		unsigned long length = ixmlNodeList_length(serviceList);
+-		for (int i = 0; i < length; i++) {
+-			service = (IXML_Element*)ixmlNodeList_item(serviceList, i);
+-			tempServiceType = XMLGetFirstElementItem((IXML_Element*)service, "serviceType");
+-			LOG_SDEBUG("serviceType %s", tempServiceType);
++	for (unsigned int sindex = 0; contd && !found; sindex++) {
++		IXML_NodeList* serviceList = XMLGetNthServiceList(DescDoc, sindex, &contd);
++		if (!serviceList) continue;
+ 
++		for (int i = 0; !found && i < (int)ixmlNodeList_length(serviceList); i++) {
++			IXML_Element* service = (IXML_Element*)ixmlNodeList_item(serviceList, i);
++			char* type = XMLGetFirstElementItem(service, "serviceType");
+ 			// remove version from service type
+-			*strrchr(tempServiceType, ':') = '\0';
+-			if (tempServiceType && strcmp(tempServiceType, serviceTypeBase) == 0) {
+-				NFREE(*serviceURL);
+-				*serviceURL = XMLGetFirstElementItem((IXML_Element*)service, "SCPDURL");
+-				NFREE(*serviceType);
+-				*serviceType = XMLGetFirstElementItem((IXML_Element*)service, "serviceType");
+-				NFREE(*serviceId);
++			char* version = type ? strrchr(type, ':') : NULL;
++
++			if (version && strlen(serviceTypeBase) == version - type && !strncmp(type, serviceTypeBase, version - type)) {
++				// URLBase is deprecated and would only allow to point elsewhere
++				*serviceURL = XMLGetFirstElementItem(service, "SCPDURL");
+ 				*serviceId = XMLGetFirstElementItem(service, "serviceId");
+-				LOG_SDEBUG("Service %s, serviceId: %s", serviceType, *serviceId);
+-				relcontrolURL = XMLGetFirstElementItem(service, "controlURL");
+-				releventURL = XMLGetFirstElementItem(service, "eventSubURL");
+-				NFREE(*controlURL);
+-				*controlURL = (char*)malloc(strlen(base) + strlen(relcontrolURL) + 1 + 10);
+-				if (*controlURL) {
+-					ret = UpnpResolveURL(base, relcontrolURL, *controlURL);
+-					if (ret != UPNP_E_SUCCESS) LOG_ERROR("Error generating controlURL from %s + %s", base, relcontrolURL);
+-				}
+-				NFREE(*eventURL);
+-				*eventURL = (char*)malloc(strlen(base) + strlen(releventURL) + 1 + 10);
+-				if (*eventURL) {
+-					ret = UpnpResolveURL(base, releventURL, *eventURL);
+-					if (ret != UPNP_E_SUCCESS) LOG_ERROR("Error generating eventURL from %s + %s", base, releventURL);
+-				}
+-				free(relcontrolURL);
+-				free(releventURL);
++				*controlURL = ResolveServiceURL(location, service, "controlURL");
++				*eventURL = ResolveServiceURL(location, service, "eventSubURL");
++				*serviceType = type;
++				type = NULL;
+ 				found = 1;
+-				break;
+ 			}
+-			free(tempServiceType);
+-			tempServiceType = NULL;
++			NFREE(type);
+ 		}
+-		free(tempServiceType);
+-		if (serviceList) ixmlNodeList_free(serviceList);
++		ixmlNodeList_free(serviceList);
+ 	}
+ 
+-	free(baseURL);
+ 	return found;
+ }
+ 
+-/*----------------------------------------------------------------------------*/
+-bool XMLFindAction(const char* base, char* service, char* action) {
+-	char* url = malloc(strlen(base) + strlen(service) + 1 + 10);
+-	IXML_Document* AVTDoc = NULL;
+-	bool res = false;
+-
+-	UpnpResolveURL(base, service, url);
+-
+-	if (UpnpDownloadXmlDoc(url, &AVTDoc) == UPNP_E_SUCCESS) {
+-		IXML_Element* actions = ixmlDocument_getElementById(AVTDoc, "actionList");
+-		IXML_NodeList* actionList = ixmlDocument_getElementsByTagName((IXML_Document*)actions, "action");
+-
+-		for (int i = 0; actionList && i < (int)ixmlNodeList_length(actionList); i++) {
+-			IXML_Node* node = ixmlNodeList_item(actionList, i);
+-			node = (IXML_Node*)ixmlDocument_getElementById((IXML_Document*)node, "name");
+-			node = ixmlNode_getFirstChild(node);
+-			const char* name = ixmlNode_getNodeValue(node);
+-			if (name && !strcasecmp(name, action)) {
+-				res = true;
+-				break;
+-			}
+-		}
+-		ixmlNodeList_free(actionList);
+-	}
+-
+-	free(url);
+-	ixmlDocument_free(AVTDoc);
+-
+-	return res;
+-}
+-
+ /*----------------------------------------------------------------------------*/
+ char *XMLGetChangeItem(IXML_Document *doc, char *Tag, char *SearchAttr, char *SearchVal, char *RetAttr) {
+ 	char *ret = NULL;
+@@ -413,11 +373,13 @@ char *XMLGetChangeItem(IXML_Document *doc, char *Tag, char *SearchAttr, char *Se
+ 
+ 		if (!attr) continue;
+ 
+-		if (!strcasecmp(ixmlNode_getNodeValue(attr), SearchVal)) {
++		const char *value = ixmlNode_getNodeValue(attr);
++		if (value && !strcasecmp(value, SearchVal)) {
+ 			if ((node = ixmlNode_getNextSibling(attr)) == NULL)
+ 				if ((node = ixmlNode_getPreviousSibling(attr)) == NULL) continue;
+ 			if (!strcasecmp(ixmlNode_getNodeName(node), "val")) {
+-				ret = strdup(ixmlNode_getNodeValue(node));
++				value = ixmlNode_getNodeValue(node);
++				if (value) ret = strdup(value);
+ 				break;
+ 			}
+ 		}
+@@ -433,6 +395,7 @@ char *XMLGetChangeItem(IXML_Document *doc, char *Tag, char *SearchAttr, char *Se
+ static IXML_Node *_getAttributeNode(IXML_Node *node, char *SearchAttr) {
+ 	IXML_Node *ret = NULL;
+ 	IXML_NamedNodeMap *map = ixmlNode_getAttributes(node);
++	if (!map) return NULL;
+ 
+ 	/*
+ 	supposed to act like but case insensitive
+diff --git a/airupnp/src/mr_util.h b/airupnp/src/mr_util.h
+index 4546b61..66f0945 100644
+--- a/airupnp/src/mr_util.h
++++ b/airupnp/src/mr_util.h
+@@ -27,7 +27,6 @@ struct sService* EventURL2Service(const UpnpString *URL, struct sService *s);
+ 
+ int  XMLFindAndParseService(IXML_Document* DescDoc, const char* location, const char* serviceTypeBase, char** serviceType, 
+                             char** serviceId, char** eventURL, char** controlURL, char** serviceURL);
+-bool  XMLFindAction(const char* base, char* service, char* action);
+ char* XMLGetChangeItem(IXML_Document *doc, char *Tag, char *SearchAttr, char *SearchVal, char *RetAttr);
+ 
+ char* uPNPEvent2String(Upnp_EventType S);

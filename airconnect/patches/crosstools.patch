@@ -1,0 +1,214 @@
+diff --git a/src/cross_net.c b/src/cross_net.c
+index a7fb5f2..64bf7c4 100644
+--- a/src/cross_net.c
++++ b/src/cross_net.c
+@@ -45,6 +45,8 @@
+ #include "cross_net.h"
+ #include "cross_log.h"
+ 
++#include <time.h>
++
+ /*----------------------------------------------------------------------------*/
+ /* globals */
+ /*----------------------------------------------------------------------------*/
+@@ -1017,55 +1019,110 @@ bool http_parse(int sock, char* method, char* resource, char* proto, key_data_li
+ 	return res;
+ }
+ 
++/*----------------------------------------------------------------------------*/
++/* A request is read under one absolute deadline and hard size limits, so that a
++ * slow or hostile peer can neither hold the thread nor grow memory. */
++#define HTTP_REQUEST_MS			10000
++#define HTTP_MAX_HEADER_LINES	64
++#define HTTP_MAX_HEADER_BYTES	(16*1024)
++#define HTTP_MAX_BODY			(1024*1024)
++
++static uint64_t monotonic_ms(void) {
++	struct timespec ts;
++	clock_gettime(CLOCK_MONOTONIC, &ts);
++	return (uint64_t) ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
++}
++
++// > 0: bytes received, 0: closed by peer, < 0: error or deadline reached
++static ssize_t recv_until(int sock, void* data, size_t size, uint64_t deadline) {
++	while (true) {
++		uint64_t now = monotonic_ms();
++		if (now >= deadline) return -1;
++
++		struct pollfd pfds = { .fd = sock, .events = POLLIN };
++		int rc = poll(&pfds, 1, (int) (deadline - now));
++		if (rc < 0 && errno == EINTR) continue;
++		if (rc <= 0) return -1;
++
++		ssize_t bytes = recv(sock, data, size, MSG_DONTWAIT);
++		if (bytes < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)) continue;
++		return bytes;
++	}
++}
++
++// length of the line without its terminator, or -1 if it is incomplete, too long or not text
++static int read_header_line(int sock, char* line, size_t size, uint64_t deadline) {
++	size_t count = 0;
++
++	while (true) {
++		char ch;
++		if (recv_until(sock, &ch, 1, deadline) != 1 || ch == '\0') return -1;
++		if (ch == '\n') break;
++		if (ch == '\r') continue;
++		if (count >= size - 1) return -1;
++		line[count++] = ch;
++	}
++
++	line[count] = '\0';
++	return (int) count;
++}
++
+ /*----------------------------------------------------------------------------*/
+ bool http_parse_simple(int sock, char **request, key_data_list_t* rkd_list, char** body, int* len, int timeout) {
+ 	char line[1024];
+-	int i;
++	int i = 0, count;
++	long length = -1;
++	size_t lines = 0, total = 0;
+ 	key_data_t* rkd = rkd_list->kd;
++	uint64_t deadline = monotonic_ms() + HTTP_REQUEST_MS;
+ 
+ 	// in case there is nothing to do
+ 	rkd[0].key = NULL;
++	if (len) *len = 0;
++	if (body) *body = NULL;
+ 
+-	if ((i = http_read_line(sock, line, sizeof(line), timeout ? timeout : 500, true)) <= 0) {
+-		if (i < 0) {
+-			LOG_ERROR("cannot read method", NULL);
+-		}
+-		return false;
+-	}
+-
++	if (read_header_line(sock, line, sizeof(line), deadline) <= 0) return false;
+ 	if (request) *request = strdup(line);
+ 
+-	i = 0;
+-	if (len) *len = 0;
+-		
+-	while (http_read_line(sock, line, sizeof(line), 500, true) > 0) {
++	while ((count = read_header_line(sock, line, sizeof(line), deadline)) > 0) {
++		if (++lines > HTTP_MAX_HEADER_LINES || (total += count) > HTTP_MAX_HEADER_BYTES) {
++			LOG_ERROR("Request failed, headers too large", NULL);
++			goto error;
++		}
+ 
+-		LOG_DEBUG("sock: %u, received %s", sock, line);
++		LOG_DEBUG("sock: %d, received %s", sock, line);
+ 
+ 		// line folding should be deprecated
+ 		if (i && (line[0] == ' ' || line[0] == '\t')) {
+ 			if (rkd_list->count && i >= rkd_list->count - 1) continue;
+ 
+-			unsigned j;
+-			for (j = 0; j < strlen(line); j++) if (line[j] != ' ' && line[j] != '\t') break;
+-			rkd[i-1].data = realloc(rkd[i-1].data, strlen(rkd[i-1].data) + strlen(line + j) + 1 + 1);
+-			strcat(rkd[i-1].data, " ");
+-			strcat(rkd[i-1].data, line + j);
++			char *more = strltrim(line), *data = NULL;
++			if (asprintf(&data, "%s %s", rkd[i-1].data, more) < 0) goto error;
++			free(rkd[i-1].data);
++			rkd[i-1].data = data;
+ 			continue;
+ 		}
+ 
+-		char* dp = strstr(line, ":");
++		char* dp = strchr(line, ':');
+ 
+ 		if (!dp) {
+ 			LOG_ERROR("Request failed, bad header", NULL);
+-			kd_free(rkd);
+-			return false;
++			goto error;
+ 		}
+ 
+ 		*dp = 0;
+ 		char *value = strltrim(dp + 1);
+ 
+-		if (len && !strcasecmp(line, "Content-Length")) *len = atol(value);
++		if (!strcasecmp(line, "Content-Length")) {
++			char *end;
++			errno = 0;
++			long n = isdigit((unsigned char) *value) ? strtol(value, &end, 10) : -1;
++			if (n < 0 || errno || *strltrim(end) || n > HTTP_MAX_BODY || (length != -1 && n != length)) {
++				LOG_ERROR("Request failed, bad content length", NULL);
++				goto error;
++			}
++			length = n;
++		}
+ 
+ 		// don't record new headers if full but continue processing
+ 		if (rkd_list->count && i >= rkd_list->count - 1) continue;
+@@ -1075,25 +1132,32 @@ bool http_parse_simple(int sock, char **request, key_data_list_t* rkd_list, char
+ 		rkd[++i].key = NULL;
+ 	}
+ 
+-	if (body && len && *len > 0) {
+-		int size = 0;
+-		*body = malloc(*len + 1);
++	// a missing end of headers is an error, not an empty line
++	if (count < 0) goto error;
++
++	if (body && len && length > 0) {
++		long size = 0;
++		if ((*body = malloc(length + 1)) == NULL) goto error;
+ 
+-		while (*body && size < *len) {
+-			int bytes = recv(sock, *body + size, *len - size, 0);
+-			if (bytes <= 0) break;
++		while (size < length) {
++			ssize_t bytes = recv_until(sock, *body + size, length - size, deadline);
++			if (bytes <= 0) {
++				LOG_ERROR("content length receive error %ld %ld", length, size);
++				goto error;
++			}
+ 			size += bytes;
+ 		}
+ 
+-		if (*body) (*body)[size] = '\0';
+-
+-		if (body && (!*body || size != *len)) {
+-			LOG_ERROR("content length receive error %d %d", *len, size);
+-			*len = size;
+-		}
++		(*body)[size] = '\0';
+ 	}
+ 
++	if (len && length > 0) *len = (int) length;
+ 	return true;
++
++error:
++	kd_free(rkd);
++	if (body) NFREE(*body);
++	return false;
+ }
+ 
+ /*----------------------------------------------------------------------------*/
+diff --git a/src/cross_util.c b/src/cross_util.c
+index a7ca3a7..cdca089 100644
+--- a/src/cross_util.c
++++ b/src/cross_util.c
+@@ -450,15 +450,15 @@ uint32_t hash32(char *str)
+ 
+ /*---------------------------------------------------------------------------*/
+ char* strltrim(char *s) {
+-	while(isspace(*s)) s++;
++	while(isspace((unsigned char) *s)) s++;
+ 	return s;
+ }
+ 
+ /*---------------------------------------------------------------------------*/
+ char* strrtrim(char *s) {
+ 	char* back = s + strlen(s);
+-	while(isspace(*--back));
+-	*(back+1) = '\0';
++	while(back > s && isspace((unsigned char) back[-1])) back--;
++	*back = '\0';
+ 	return s;
+ }
+ 

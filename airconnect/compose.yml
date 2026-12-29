@@ -1,0 +1,41 @@
+# Optional AirPlay bridge, separate from the radio gateway project. See README.md here.
+# Nothing starts without "--profile airplay". Replace the example addresses in your
+# private copy: the bridge refuses to start with them.
+name: reflow-airplay
+services:
+  airconnect:
+    profiles: ["airplay"]
+    build:
+      context: .
+    image: reflow-airconnect:local
+    pull_policy: never
+    container_name: reflow-airconnect
+    # AirPlay, Cast and SSDP discovery are multicast, which Docker's NAT does not forward.
+    network_mode: host
+    restart: "no"
+    user: "10001:10001"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 128m
+    memswap_limit: 128m
+    pids_limit: 64
+    ulimits:
+      nofile: 512
+      core: 0
+    stop_grace_period: 20s
+    environment:
+      AIRCONNECT_MODE: "dlna"  # dlna or cast
+      AIRCONNECT_BIND: "192.0.2.10"  # this host
+      AIRCONNECT_SPEAKER: "192.0.2.29"
+      AIRCONNECT_SENDERS: "192.0.2.0/24"  # the iPhone's network, as narrow as possible
+      # AIRCONNECT_PORT: "46100"  # first of 16 TCP and UDP ports
+      # AIRCONNECT_CODEC: "flac"  # flac, wav or pcm (dlna only)
+      # AIRCONNECT_LATENCY: "1000:2000"
+    logging:
+      driver: json-file
+      options:
+        max-size: "1m"
+        max-file: "2"

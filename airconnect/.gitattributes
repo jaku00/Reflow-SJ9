@@ -1,0 +1,4 @@
+# Hunks must match the original sources byte for byte.
+*.patch -text whitespace=-trailing-space,-space-before-tab,-blank-at-eof,-cr-at-eol
+*.sh text eol=lf
+sources.lock text eol=lf
