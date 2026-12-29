@@ -5,6 +5,7 @@ from homeassistant.components.media_player import (
 from homeassistant.exceptions import HomeAssistantError
 
 from .coordinator import ReflowEntity
+from .playback import playback_metadata
 from .streams import ORIGIN, allowed_stream
 
 
@@ -25,8 +26,20 @@ class ReflowPlayer(ReflowEntity, MediaPlayerEntity):
                 "buffering": MediaPlayerState.BUFFERING}.get(self.speaker["play"].get("state"), MediaPlayerState.IDLE)
 
     @property
+    def _metadata(self):
+        return playback_metadata(self.coordinator.data["info"], self.speaker)
+
+    @property
     def media_title(self):
-        return self.speaker["play"].get("title") or None
+        return self._metadata[0]
+
+    @property
+    def media_content_id(self):
+        return self._metadata[1]
+
+    @property
+    def media_content_type(self):
+        return "radio" if self.media_content_id else None
 
     @property
     def volume_level(self):

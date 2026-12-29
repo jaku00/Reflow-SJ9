@@ -58,3 +58,11 @@ The integration was tested on Home Assistant Core 2026.12.3 with a loopback Refl
 5. Stop any previous stream, start a station in Music Assistant, then try stop and a saved favorite from Home Assistant. Favorites remain separate from the Music Assistant library.
 
 The integration accepts music requests only for the configured private HTTP origin and supported flow, single or source audio paths. It passes the URL through the existing gateway play_url command. By default the speaker fetches audio from Music Assistant. To use the gateway relay set MUSICFLOW_MA_ORIGIN in gateway 1.5 or later to the same stream origin configured here and recreate the container with its original favorites volume. This does not change gateway access controls or restrict other gateway clients. Keep both services LAN-only. Avoid secrets in URLs, which may appear in Home Assistant traces. No new relay hosts are needed. Playback on hardware and queue transitions need verification.
+
+### Checking the playback title
+
+The Reflow player uses the gateway's current station for relayed radio and named direct stations. It reports a fixed radio ID (`reflow_sj9:radio`) instead of the stream URL. A Music Assistant relay shows **Music Assistant** in Home Assistant. An unnamed direct stream cannot reliably be attributed to either controller.
+
+Music Assistant can keep its queue title during an uninterrupted handoff. Its [Home Assistant player provider](https://github.com/music-assistant/server/blob/dev/music_assistant/providers/hass_players/player.py) can retain ownership after a play command when the player does not report stream URLs. Reflow leaves the queue intact.
+
+For a hardware check, start queue item A, play named station B in Reflow, restart A from the queue, then stop. After each switch allow a full poll (10 seconds). Compare audible playback, gateway now_playing path and station, the Reflow entity title and the Music Assistant player and queue separately. Expect B on the Reflow entity, then Music Assistant for relayed A, then idle with no title or content ID. Confirm the queue remains intact. Record only labels and states.
