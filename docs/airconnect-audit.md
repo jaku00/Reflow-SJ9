@@ -15,7 +15,7 @@ Stock AirConnect 1.12.8 should not be run on a home network: any device on it ca
 | Source identity | Git fetches every component by full commit hash. AirConnect's submodule entries point to the same commits |
 | No prebuilt code | Only listed source paths are checked out, and the build stops if it finds a library, archive or program |
 | Compiled programs repeat | CI builds twice without cache and compares both programs byte for byte |
-| Known vulnerabilities in Alpine packages | Trivy scan in CI, which fails on critical findings with a fix |
+| Known vulnerabilities in Alpine packages | Trivy scan in CI, which fails on critical findings with a fix. On 29 December 2026 it found none in 23 packages |
 | Hostile input | CI sends malformed RTSP, RTP, ALAC, DMAP, mDNS and Cast data to a build with AddressSanitizer and UndefinedBehaviorSanitizer |
 | Start, playback and stop | CI runs both modes against mock devices on a Docker network without internet access |
 | Independence | CI tests the gateway image with the bridge folder deleted |
@@ -80,7 +80,7 @@ All line-level changes are in [airconnect/patches](../airconnect/patches). None 
 
 ### Memory and thread errors without an attacker
 
-Stopping could deadlock or use memory that was already released: in the mDNS search, the Cast connection and the AirPlay session of a removed speaker. Shutdown ran inside a signal handler. These are fixed as well, since a bridge that is started on demand is also stopped often.
+Stopping could deadlock or use memory that was already released: in the mDNS search, the Cast connection and the AirPlay session of a removed speaker. Shutdown ran inside a signal handler. Tests also showed that Cast stalls with speakers that use TLS 1.3, because reading blocked the lock needed for sending. These are fixed as well, since a bridge that is started on demand is also stopped often.
 
 ### Outdated or unwanted parts
 
