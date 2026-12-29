@@ -35,10 +35,10 @@ test "$(docker inspect airconnect-test --format '{{.HostConfig.ReadonlyRootfs}} 
 test -z "$(docker diff airconnect-test)"
 
 echo "Stops cleanly on request, during playback as well"
-send sender play 172.30.77.4 >/dev/null &
+send sender play 172.30.77.4 >/dev/null 2>&1 &
 sleep 6
 compose stop airconnect
-wait $! || true
+wait $! || true  # it loses its connection
 test "$(docker inspect airconnect-test --format '{{.State.ExitCode}} {{.State.OOMKilled}}')" = "0 false"
 if docker logs airconnect-test 2>&1 | grep -E 'Sanitizer|runtime error'; then exit 1; fi
 echo "ok: $BRIDGE_IMAGE $BRIDGE_MODE"

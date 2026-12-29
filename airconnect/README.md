@@ -51,8 +51,7 @@ Everything else is fixed. There is no configuration file, web page or API.
 
 | Port on this host | Allow from |
 | --- | --- |
-| TCP 46100 | Speaker (DLNA events) |
-| TCP and UDP 46101 to 46115 | iPhone and speaker |
+| TCP and UDP 46100 to 46115 | iPhone and speaker |
 | UDP 5353, multicast 224.0.0.251 | iPhone and speaker |
 | UDP 1900, multicast 239.255.255.250 | Speaker (DLNA) |
 
@@ -62,6 +61,7 @@ UDP 5353 is shared with the Bonjour service of the host. Whether that works on D
 
 - Only the configured speaker and sender network are served.
 - FLAC, WAV and PCM output only. MP3 and AAC encoding, album art and the updater are left out.
+- The bridge opens no port for DLNA events, so volume changes made on the speaker or with its remote do not move the slider on the iPhone.
 - No configuration file, so per-device settings and renaming are unavailable.
 
 ## Development

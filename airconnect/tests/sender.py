@@ -281,15 +281,15 @@ def main():
             except ConnectionResetError:
                 pass
             refused += 1
-        assert refused >= 1, "found no port that turns strangers away"
-        print("strangers are turned away on", refused, "ports", flush=True)
+        assert refused == 1, f"expected only the AirPlay control port to be open, not {refused}"
+        print("strangers are turned away", flush=True)
         return
 
     found = discover(own, bridge, 40)
     print("receivers:", found, flush=True)
     assert len(found) == 1, "expected exactly the configured speaker"
     (label, port), = found.items()
-    assert "Mock %s%n Room" in label and 46101 <= port <= 46115
+    assert "Mock %s%n Room" in label and 46100 <= port <= 46115
     if action == "hostile":
         bad_dns(own, bridge)
         bad_requests(bridge, port)

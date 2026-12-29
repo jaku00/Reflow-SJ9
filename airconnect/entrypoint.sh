@@ -31,14 +31,13 @@ if ! matches "$port" '[1-9][0-9]{3,4}' || [ "$port" -lt 1024 ] || [ "$port" -gt 
   fail "AIRCONNECT_PORT must be between 1024 and 65520"
 fi
 
-# The first port takes UPnP events from the speaker, the 15 that follow are for AirPlay
-# control, audio and the stream the speaker fetches.
-set -- -Z -a "$((port + 1)):15" -c "$codec" -d all=warn -x /nonexistent
+# The 16 ports are for AirPlay control, audio and the stream the speaker fetches.
+set -- -Z -b "$bind" -a "$port:16" -c "$codec" -d all=warn -x /nonexistent
 [ -z "$latency" ] || set -- "$@" -l "$latency"
 
 case ${AIRCONNECT_MODE:-} in
-  dlna) exec /usr/local/bin/airupnp -b "$bind:$port" "$@" ;;
+  dlna) exec /usr/local/bin/airupnp "$@" ;;
   cast) [ "$codec" != pcm ] || fail "Cast does not play pcm, use flac or wav"
-        exec /usr/local/bin/aircast -b "$bind" "$@" ;;
+        exec /usr/local/bin/aircast "$@" ;;
   *) fail "AIRCONNECT_MODE must be dlna or cast" ;;
 esac

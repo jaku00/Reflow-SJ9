@@ -542,7 +542,7 @@ index ee8e280..12a4739 100644
  
  
 diff --git a/airupnp/src/airupnp.c b/airupnp/src/airupnp.c
-index f3e31f4..0d34221 100644
+index f3e31f4..c1f5378 100644
 --- a/airupnp/src/airupnp.c
 +++ b/airupnp/src/airupnp.c
 @@ -18,7 +18,6 @@
@@ -553,6 +553,15 @@ index f3e31f4..0d34221 100644
  
  #include "cross_ssl.h"
  #include "cross_net.h"
+@@ -101,7 +100,7 @@ static const struct cSearchedSRV_s
+  int	idx;
+  uint32_t  TimeOut;
+ } cSearchedSRV[NB_SRV] = {	{AV_TRANSPORT, AVT_SRV_IDX, 0},
+-						{RENDERING_CTRL, REND_SRV_IDX, 120},
++						{RENDERING_CTRL, REND_SRV_IDX, 0},	// events need an open port
+ 						{CONNECTION_MGR, CNX_MGR_IDX, 0},
+ 						{TOPOLOGY, TOPOLOGY_IDX, 0},
+ 						{GROUP_RENDERING_CTRL, GRP_REND_SRV_IDX, 0},
 @@ -209,6 +208,7 @@ static char license[] =
  /*----------------------------------------------------------------------------*/
  static 	void*	MRThread(void *args);
