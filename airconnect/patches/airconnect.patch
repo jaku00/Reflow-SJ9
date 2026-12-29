@@ -282,7 +282,7 @@ index def6263..5d2b707 100644
  		return json_string_value(id);
  	}
 diff --git a/aircast/src/castcore.c b/aircast/src/castcore.c
-index a0fa984..52abeb3 100644
+index a0fa984..47c21f5 100644
 --- a/aircast/src/castcore.c
 +++ b/aircast/src/castcore.c
 @@ -27,6 +27,7 @@
@@ -304,7 +304,18 @@ index a0fa984..52abeb3 100644
  	sockfd sock = SSL_get_fd(ssl);
  
  	if (sock == -1) return false;
-@@ -82,9 +83,9 @@ static bool read_bytes(pthread_mutex_t *Mutex, SSL *ssl, void *buffer, uint16_t
+@@ -70,7 +71,10 @@ static bool read_bytes(pthread_mutex_t *Mutex, SSL *ssl, void *buffer, uint16_t
+ 		ERR_clear_error();
+ 		pthread_mutex_lock(Mutex);
+ 		nb = SSL_read(ssl, (uint8_t*) buffer + read, bytes - read);
++		// only TLS housekeeping or a part of a record has been received
++		bool again = nb <= 0 && SSL_get_error(ssl, nb) == SSL_ERROR_WANT_READ;
+ 		pthread_mutex_unlock(Mutex);
++		if (again) continue;
+ 		if (nb <= 0) {
+ 			LOG_WARN("[s-%p]: SSL error code %d (err:%d)", ssl, SSL_get_error(ssl, nb), ERR_get_error());
+ 			return false;
+@@ -82,9 +86,9 @@ static bool read_bytes(pthread_mutex_t *Mutex, SSL *ssl, void *buffer, uint16_t
  }
  
  /*----------------------------------------------------------------------------*/
@@ -316,7 +327,7 @@ index a0fa984..52abeb3 100644
  	pthread_mutex_unlock(Mutex);
  
  	return ret;
-@@ -102,19 +103,28 @@ static bool write_bytes(pthread_mutex_t *Mutex, SSL *ssl, void *buffer, uint16_t
+@@ -102,19 +106,28 @@ static bool write_bytes(pthread_mutex_t *Mutex, SSL *ssl, void *buffer, uint16_t
  
  	if (!Ctx->ssl) return false;
  
@@ -351,7 +362,7 @@ index a0fa984..52abeb3 100644
  
  	free(buffer);
  
-@@ -130,7 +140,7 @@ static bool write_bytes(pthread_mutex_t *Mutex, SSL *ssl, void *buffer, uint16_t
+@@ -130,7 +143,7 @@ static bool write_bytes(pthread_mutex_t *Mutex, SSL *ssl, void *buffer, uint16_t
  }
  
  /*----------------------------------------------------------------------------*/
@@ -360,7 +371,7 @@ index a0fa984..52abeb3 100644
  	CastMessage message = CastMessage_init_zero;
  	pb_istream_t stream = pb_istream_from_buffer(buffer, len);
  
-@@ -148,9 +158,9 @@ static bool GetNextMessage(pthread_mutex_t *Mutex, SSL *ssl, CastMessage *messag
+@@ -148,9 +161,9 @@ static bool GetNextMessage(pthread_mutex_t *Mutex, SSL *ssl, CastMessage *messag
  	if (!ssl || !read_bytes(Mutex, ssl, &len, 4)) return false;
  
  	len = bswap32(len);
@@ -373,7 +384,7 @@ index a0fa984..52abeb3 100644
  
  	free(buf);
  	return status;
-@@ -207,7 +217,8 @@ bool LaunchReceiver(tCastCtx *Ctx) {
+@@ -207,7 +220,8 @@ bool LaunchReceiver(tCastCtx *Ctx) {
  /*----------------------------------------------------------------------------*/
  bool CastConnect(struct sCastCtx *Ctx) {
  	int err;
@@ -383,7 +394,7 @@ index a0fa984..52abeb3 100644
  
  	pthread_mutex_lock(&Ctx->Mutex);
  
-@@ -234,14 +245,18 @@ bool CastConnect(struct sCastCtx *Ctx) {
+@@ -234,14 +248,18 @@ bool CastConnect(struct sCastCtx *Ctx) {
  	}
  
  	set_block(Ctx->sock);
@@ -403,7 +414,7 @@ index a0fa984..52abeb3 100644
  		closesocket(Ctx->sock);
  		pthread_mutex_unlock(&Ctx->Mutex);
  		return false;
-@@ -273,7 +288,10 @@ void CastDisconnect(struct sCastCtx *Ctx) {
+@@ -273,7 +291,10 @@ void CastDisconnect(struct sCastCtx *Ctx) {
  	Ctx->Status = CAST_DISCONNECTED;
  	NFREE(Ctx->sessionId);
  	NFREE(Ctx->transportId);
@@ -415,7 +426,7 @@ index a0fa984..52abeb3 100644
  	CastQueueFlush(&Ctx->reqQueue);
  
  	SSL_shutdown(Ctx->ssl);
-@@ -300,9 +318,8 @@ void *CreateCastDevice(void *owner, bool group, uint32_t caps, bool stopReceiver
+@@ -300,9 +321,11 @@ void *CreateCastDevice(void *owner, bool group, uint32_t caps, bool stopReceiver
  	pthread_mutexattr_t mutexAttr;
  
  	if (!glSSLctx) {
@@ -424,10 +435,13 @@ index a0fa984..52abeb3 100644
 -		SSL_CTX_set_options(glSSLctx, SSL_OP_NO_SSLv2);
 +		glSSLctx = SSL_CTX_new(TLS_client_method());
 +		SSL_CTX_set_min_proto_version(glSSLctx, TLS1_2_VERSION);
++		// SSL_read() shall not wait for data after a TLS 1.3 session ticket, as
++		// it would block the lock that is needed to send
++		SSL_CTX_clear_mode(glSSLctx, SSL_MODE_AUTO_RETRY);
  		atexit(CastExit);
  	}
  
-@@ -332,6 +349,8 @@ void *CreateCastDevice(void *owner, bool group, uint32_t caps, bool stopReceiver
+@@ -332,6 +355,8 @@ void *CreateCastDevice(void *owner, bool group, uint32_t caps, bool stopReceiver
  	pthread_mutex_init(&Ctx->sslMutex, 0);
  	pthread_cond_init(&Ctx->eventCond, 0);
  
@@ -436,7 +450,7 @@ index a0fa984..52abeb3 100644
  	pthread_create(&Ctx->Thread, NULL, &CastSocketThread, Ctx);
  	pthread_create(&Ctx->PingThread, NULL, &CastPingThread, Ctx);
  
-@@ -382,6 +401,7 @@ void DeleteCastDevice(struct sCastCtx *Ctx) {
+@@ -382,6 +407,7 @@ void DeleteCastDevice(struct sCastCtx *Ctx) {
  	pthread_mutex_destroy(&Ctx->sslMutex);
  
  	LOG_INFO("[%p]: Cast device stopped", Ctx->owner);
@@ -444,7 +458,7 @@ index a0fa984..52abeb3 100644
  	SSL_free(Ctx->ssl);
  	free(Ctx);
  }
-@@ -538,8 +558,6 @@ static void *CastPingThread(void *args) {
+@@ -538,8 +564,6 @@ static void *CastPingThread(void *args) {
  	tCastCtx *Ctx = (tCastCtx*) args;
  	uint32_t last = gettime_ms();
  
@@ -453,7 +467,7 @@ index a0fa984..52abeb3 100644
  	while (Ctx->running) {
  		uint32_t now = gettime_ms();
  
-@@ -580,8 +598,6 @@ static void *CastSocketThread(void *args) {
+@@ -580,8 +604,6 @@ static void *CastSocketThread(void *args) {
  	json_t *root, *val;
  	json_error_t  error;
  
@@ -462,7 +476,7 @@ index a0fa984..52abeb3 100644
  	while (Ctx->running) {
  		int requestId = 0;
  		bool forward = true;
-@@ -601,7 +617,10 @@ static void *CastSocketThread(void *args) {
+@@ -601,7 +623,10 @@ static void *CastSocketThread(void *args) {
  		}
  
  		root = json_loads(Message.payload_utf8, 0, &error);
@@ -474,7 +488,7 @@ index a0fa984..52abeb3 100644
  
  		val = json_object_get(root, "requestId");
  		if (json_is_integer(val)) requestId = json_integer_value(val);
-@@ -712,6 +731,8 @@ static void *CastSocketThread(void *args) {
+@@ -712,6 +737,8 @@ static void *CastSocketThread(void *args) {
  			pthread_cond_signal(&Ctx->eventCond);
  			pthread_mutex_unlock(&Ctx->eventMutex);
  		}

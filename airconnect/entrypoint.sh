@@ -14,7 +14,7 @@ number() { # value, most digits. No grep here: the one in Alpine miscounts repet
   [ "${#1}" -le "$2" ]
 }
 
-valid_latency() { # RTP, RTP:HTTP, each optionally followed by :f
+valid_latency() { # RTP or RTP:HTTP, with an optional :f at the end
   value=${1%:f}
   number "${value%%:*}" 4 || return 1
   case $value in *:*) number "${value#*:}" 4 ;; esac
