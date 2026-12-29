@@ -24,7 +24,7 @@ else
   # musl gives threads the stack size of the executable header, its default is too small.
   link="-s -Wl,--gc-sections,-z,relro,-z,now,-z,noexecstack,-z,stack-size=2097152"
 fi
-flags=$(echo $flags)
+flags=$(printf %s "$flags" | tr -s "\n " " ")
 
 cmake -S "$src/pupnp" -B "$work/pupnp" -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_C_COMPILER="$CC" -DCMAKE_C_FLAGS="$flags -I$policy" \
@@ -46,13 +46,17 @@ compile() { # group, then sources
   group=$1
   shift
   mkdir -p "$work/$group"
+  # Report the errors of all files, not only of the first one.
+  failed=
   for file in "$@"; do
     # shellcheck disable=SC2086
     $CC $flags $defines $include -I"$(dirname "$file")" -c "$file" \
-      -o "$work/$group/$(basename "$file" .c).o"
+      -o "$work/$group/$(basename "$file" .c).o" || failed=1
   done
+  [ -z "$failed" ] || errors=1
 }
 
+errors=
 x="$src/crosstools/src"
 compile common "$policy/bridge_policy.c" \
   "$x/cross_util.c" "$x/cross_log.c" "$x/cross_net.c" "$x/cross_thread.c" "$x/platform.c" "$x/cross_ssl.c" \
@@ -64,6 +68,8 @@ compile airupnp "$u/airupnp.c" "$u/avt_util.c" "$u/mr_util.c" "$u/config_upnp.c"
 c="$src/airconnect/aircast/src"
 compile aircast "$c/aircast.c" "$c/castcore.c" "$c/cast_util.c" "$c/cast_parse.c" "$c/config_cast.c" \
   "$c/castmessage.pb.c" "$src/nanopb/pb_common.c" "$src/nanopb/pb_decode.c" "$src/nanopb/pb_encode.c"
+
+[ -z "$errors" ] || exit 1
 
 libs="-lFLAC -lssl -lcrypto -lm -lpthread"
 # shellcheck disable=SC2086

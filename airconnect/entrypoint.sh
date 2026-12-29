@@ -27,8 +27,9 @@ matches "$bind" '(10|127|169\.254|172|192\.168)(\.[0-9]{1,3}){2,3}' ||
 matches "$codec" 'flac(:[0-8])?|wav|pcm' || fail "AIRCONNECT_CODEC must be flac, wav or pcm"
 matches "$latency" '([0-9]{1,4}(:[0-9]{1,4})?(:f)?)?' ||
   fail "AIRCONNECT_LATENCY must look like 1000:2000, in milliseconds"
-matches "$port" '[1-9][0-9]{3,4}' && [ "$port" -ge 1024 ] && [ "$port" -le 65520 ] ||
+if ! matches "$port" '[1-9][0-9]{3,4}' || [ "$port" -lt 1024 ] || [ "$port" -gt 65520 ]; then
   fail "AIRCONNECT_PORT must be between 1024 and 65520"
+fi
 
 # The first port takes UPnP events from the speaker, the 15 that follow are for AirPlay
 # control, audio and the stream the speaker fetches.

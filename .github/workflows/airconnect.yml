@@ -29,6 +29,8 @@ jobs:
           # Patches are text only and nothing in the directory is a binary.
           if git grep -I -L '' -- airconnect | grep .; then exit 1; fi
       - name: Build twice and compare
+        id: build
+        if: ${{ !cancelled() }}
         run: |
           for number in 1 2; do
             docker build --no-cache -t "$BRIDGE" airconnect
@@ -44,13 +46,13 @@ jobs:
       - name: Check settings and the Compose project
         run: bash airconnect/tests/settings.sh "$BRIDGE"
       - name: Scan the image
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: bash tools/scan_images.sh "airconnect=$BRIDGE"
       - name: Test on an isolated network, DLNA
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: bash airconnect/tests/network.sh "$BRIDGE" dlna
       - name: Test on an isolated network, Cast
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: bash airconnect/tests/network.sh "$BRIDGE" cast
 
   sanitize:
@@ -63,11 +65,12 @@ jobs:
         with:
           persist-credentials: false
       - name: Build with sanitizers
+        id: build
         run: docker build -t reflow-airconnect:sanitize -f airconnect/tests/Dockerfile.sanitize airconnect
       - name: Hostile input, DLNA
         run: bash airconnect/tests/network.sh reflow-airconnect:sanitize dlna
       - name: Hostile input, Cast
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: bash airconnect/tests/network.sh reflow-airconnect:sanitize cast
 
   gateway:

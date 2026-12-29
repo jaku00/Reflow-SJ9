@@ -8,7 +8,7 @@ container=$(docker create "$image")
 docker export "$container" | tar -x -C "$files" --exclude='dev/*' --no-same-owner --no-same-permissions
 docker rm "$container" >/dev/null
 
-test "$(cd "$files/usr/local/bin" && ls | xargs)" = "aircast airconnect-entrypoint airupnp"
+test "$(find "$files/usr/local/bin" -mindepth 1 -printf '%f\n' | sort | paste -sd' ')" = "aircast airconnect-entrypoint airupnp"
 for name in airupnp aircast; do
   binary="$files/usr/local/bin/$name"
   readelf -h "$binary" | grep -q 'DYN (Position-Independent'

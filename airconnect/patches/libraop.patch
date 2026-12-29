@@ -364,10 +364,18 @@ index 382b428..0bc75e6 100644
                                          bit reads */
  
 diff --git a/src/raop_server.c b/src/raop_server.c
-index ce86d47..46d84ec 100644
+index ce86d47..5d8a5b8 100644
 --- a/src/raop_server.c
 +++ b/src/raop_server.c
-@@ -21,6 +21,10 @@
+@@ -14,6 +14,7 @@
+ #include "mdnssvc.h"
+ #include "mdnssd.h"
+ #include "cross_util.h"
++#include "cross_thread.h"
+ #include "raop_server.h"
+ #include "raop_streamer.h"
+ #include "dmap_parser.h"
+@@ -21,6 +22,10 @@
  #include "cross_net.h"
  #include "cross_log.h"
  
@@ -378,7 +386,7 @@ index ce86d47..46d84ec 100644
  #define REMOTE_CTRL_TIMEOUT_MS	2000
  #define RTSP_IDLE_TIMEOUT_MS	30000
  
-@@ -54,7 +58,7 @@ typedef struct raopsr_s {
+@@ -54,7 +59,7 @@ typedef struct raopsr_s {
  	int sequence;
  	struct {
  		char				DACPid[32], id[32];
@@ -387,7 +395,7 @@ index ce86d47..46d84ec 100644
  		uint16_t				port;
  		struct mdnssd_handle_s *handle;
  	} active_remote;
-@@ -76,6 +80,8 @@ static int  	base64_pad(char *src, char **padded);
+@@ -76,6 +81,8 @@ static int  	base64_pad(char *src, char **padded);
  static void 	event_cb(void *owner, raopst_event_t event);
  static void 	http_cb(void *owner, struct key_data_s *headers, struct key_data_s *response);
  static void* 	search_remote(void *args);
@@ -396,7 +404,7 @@ index ce86d47..46d84ec 100644
  
  extern char private_key[];
  
-@@ -98,7 +104,7 @@ struct raopsr_s *raopsr_create(struct in_addr host, struct mdnsd *svr, char *nam
+@@ -98,7 +105,7 @@ struct raopsr_s *raopsr_create(struct in_addr host, struct mdnsd *svr, char *nam
  	} port = { 0 };
  
  	char *txt[] = { NULL, "tp=UDP", "sm=false", "sv=false", "ek=1",
@@ -405,7 +413,7 @@ index ce86d47..46d84ec 100644
  					"ss=16", "sr=44100", "vn=3", "txtvers=1",
  					NULL };
  
-@@ -132,7 +138,9 @@ struct raopsr_s *raopsr_create(struct in_addr host, struct mdnsd *svr, char *nam
+@@ -132,7 +139,9 @@ struct raopsr_s *raopsr_create(struct in_addr host, struct mdnsd *svr, char *nam
  	// then listen for RTSP incoming connections
  	if (ctx->sock < 0 || listen(ctx->sock, 4)) {
  		LOG_ERROR("Cannot bind or listen RTSP listener: %s", strerror(errno));
@@ -416,7 +424,7 @@ index ce86d47..46d84ec 100644
  		free(ctx);
  		return NULL;
  	}
-@@ -166,7 +174,7 @@ struct raopsr_s *raopsr_create(struct in_addr host, struct mdnsd *svr, char *nam
+@@ -166,7 +175,7 @@ struct raopsr_s *raopsr_create(struct in_addr host, struct mdnsd *svr, char *nam
  /*----------------------------------------------------------------------------*/
  void raopsr_update(struct raopsr_s *ctx, char *name, char *model) {
  	char *txt[] = { NULL, "tp=UDP", "sm=false", "sv=false", "ek=1",
@@ -425,7 +433,7 @@ index ce86d47..46d84ec 100644
  					"ss=16", "sr=44100", "vn=3", "txtvers=1",
  					NULL };
  
-@@ -206,11 +214,7 @@ void raopsr_delete(struct raopsr_s *ctx) {
+@@ -206,11 +215,7 @@ void raopsr_delete(struct raopsr_s *ctx) {
  #endif
  	closesocket(ctx->sock);
  
@@ -438,7 +446,7 @@ index ce86d47..46d84ec 100644
  
  	NFREE(ctx->streamer.codec);
  	NFREE(ctx->rtsp.aeskey);
-@@ -331,67 +335,77 @@ void raopsr_metadata_copy(raopsr_metadata_t* dst, raopsr_metadata_t* src) {
+@@ -331,67 +336,77 @@ void raopsr_metadata_copy(raopsr_metadata_t* dst, raopsr_metadata_t* src) {
  	if (src->artwork) dst->artwork = strdup(src->artwork);
  }
  
@@ -552,7 +560,7 @@ index ce86d47..46d84ec 100644
  			closesocket(sock);
  			LOG_INFO("RTSP close %u", sock);
  			sock = -1;
-@@ -399,11 +413,31 @@ static void *rtsp_thread(void *arg) {
+@@ -399,11 +414,31 @@ static void *rtsp_thread(void *arg) {
  	}
  
  	if (sock != -1) closesocket(sock);
@@ -584,7 +592,7 @@ index ce86d47..46d84ec 100644
  /*----------------------------------------------------------------------------*/
  static bool handle_rtsp(raopsr_t* ctx, int sock)
  {
-@@ -441,12 +475,13 @@ static bool handle_rtsp(raopsr_t* ctx, int sock)
+@@ -441,12 +476,13 @@ static bool handle_rtsp(raopsr_t* ctx, int sock)
  		memset(p, 0, 32 - (p - data));
  		int n;
  		p = rsa_apply((unsigned char*) data, 32, &n, RSA_MODE_AUTH);
@@ -602,7 +610,7 @@ index ce86d47..46d84ec 100644
  
  		NFREE(p);
  		NFREE(buf_pad);
-@@ -456,68 +491,70 @@ static bool handle_rtsp(raopsr_t* ctx, int sock)
+@@ -456,68 +492,70 @@ static bool handle_rtsp(raopsr_t* ctx, int sock)
  	if (!strcmp(method, "OPTIONS")) {
  		kd_add(resp, "Public", "ANNOUNCE, SETUP, RECORD, PAUSE, FLUSH, TEARDOWN, OPTIONS, GET_PARAMETER, SET_PARAMETER");
  	} else if (!strcmp(method, "ANNOUNCE") && body) {
@@ -710,7 +718,7 @@ index ce86d47..46d84ec 100644
  			char *transport;
  			(void) !asprintf(&transport, "RTP/AVP/UDP;unicast;mode=record;control_port=%u;timing_port=%u;server_port=%u", ht.cport, ht.tport, ht.aport);
  			LOG_DEBUG("[%p]: http=(%hu) audio=(%hu:%hu), timing=(%hu:%hu), control=(%hu:%hu)", ctx, ht.hport, 0, ht.aport, tport, ht.tport, cport, ht.cport);
-@@ -577,9 +614,7 @@ static bool handle_rtsp(raopsr_t* ctx, int sock)
+@@ -577,9 +615,7 @@ static bool handle_rtsp(raopsr_t* ctx, int sock)
  		ctx->hport = -1;
  
  		// need to make sure no search is on-going and reclaim pthread memory
@@ -721,7 +729,7 @@ index ce86d47..46d84ec 100644
  
  		NFREE(ctx->rtsp.aeskey);
  		NFREE(ctx->rtsp.aesiv);
-@@ -591,11 +626,13 @@ static bool handle_rtsp(raopsr_t* ctx, int sock)
+@@ -591,11 +627,13 @@ static bool handle_rtsp(raopsr_t* ctx, int sock)
  		if (body && (p = strcasestr(body, "volume")) != NULL) {
  			double volume;
  
@@ -740,7 +748,7 @@ index ce86d47..46d84ec 100644
  			dmap_settings settings = {
  				NULL, NULL, NULL, NULL,	NULL, NULL,	NULL, on_dmap_string, NULL,
  				NULL
-@@ -613,17 +650,8 @@ static bool handle_rtsp(raopsr_t* ctx, int sock)
+@@ -613,17 +651,8 @@ static bool handle_rtsp(raopsr_t* ctx, int sock)
  				LOG_INFO("[%p]: received metadata\n\tartist: %s\n\talbum:  %s\n\ttitle:  %s",
  					ctx, ctx->metadata.artist,ctx->metadata.album, ctx->metadata.title);
  			}
@@ -759,7 +767,7 @@ index ce86d47..46d84ec 100644
  	} else {
  		response = "RTSP/1.0 501 Not Implemented";
      	LOG_ERROR("[%p]: unknown/unhandled method %s", ctx, method);
-@@ -680,7 +708,9 @@ bool search_remote_cb(mdnssd_service_t *slist, void *cookie, bool *stop) {
+@@ -680,7 +709,9 @@ bool search_remote_cb(mdnssd_service_t *slist, void *cookie, bool *stop) {
  
  	// see if we have found an active remote for our ID
  	for (s = slist; s; s = s->next) {
@@ -770,7 +778,7 @@ index ce86d47..46d84ec 100644
  			ctx->active_remote.host = s->addr;
  			ctx->active_remote.port = s->port;
  			LOG_INFO("[%p]: found ActiveRemote for %s at %s:%u", ctx, ctx->active_remote.DACPid,
-@@ -702,6 +732,39 @@ static void* search_remote(void *args) {
+@@ -702,6 +733,39 @@ static void* search_remote(void *args) {
  	return NULL;
  }
  
@@ -810,7 +818,7 @@ index ce86d47..46d84ec 100644
  
  /*----------------------------------------------------------------------------*/
  static char *rsa_apply(unsigned char *input, int inlen, int *outlen, int mode) {
-@@ -736,7 +799,10 @@ static char *rsa_apply(unsigned char *input, int inlen, int *outlen, int mode) {
+@@ -736,7 +800,10 @@ static char *rsa_apply(unsigned char *input, int inlen, int *outlen, int mode) {
  	rsa = PEM_read_bio_RSAPrivateKey(bmem, NULL, NULL, NULL);
  	BIO_free(bmem);
  
@@ -822,7 +830,7 @@ index ce86d47..46d84ec 100644
  	switch (mode) {
  		case RSA_MODE_AUTH:
  			*outlen = RSA_private_encrypt(inlen, input, out, rsa,
-@@ -769,8 +835,14 @@ static int  base64_pad(char *src, char **padded) {
+@@ -769,8 +836,14 @@ static int  base64_pad(char *src, char **padded) {
  static void on_dmap_string(void *ctx, const char *code, const char *name, const char *buf, size_t len) {
  	raopsr_metadata_t *metadata = (raopsr_metadata_t *) ctx;
  
