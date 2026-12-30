@@ -2,6 +2,7 @@
 from homeassistant.components.media_player import (
     MediaPlayerEntity, MediaPlayerEntityFeature as Feature, MediaPlayerState,
 )
+from homeassistant.core import callback
 from homeassistant.exceptions import HomeAssistantError
 
 from .coordinator import ReflowEntity
@@ -14,6 +15,33 @@ async def async_setup_entry(hass, entry, async_add_entities):
 
 
 class ReflowPlayer(ReflowEntity, MediaPlayerEntity):
+    _queue_active = False
+    _ending_queue = False
+
+    async def async_added_to_hass(self):
+        await super().async_added_to_hass()
+        self._queue_active = self._playing_queue()
+
+    def _playing_queue(self):
+        session = self.coordinator.data["info"].get("now_playing")
+        return (self.available and self.state != MediaPlayerState.IDLE
+                and isinstance(session, dict) and session.get("path") == "music_assistant")
+
+    @callback
+    def _handle_coordinator_update(self):
+        """End the old HA session before publishing external radio metadata."""
+        handoff = self._queue_active and self.available and self.media_content_id is not None
+        self._queue_active = self._playing_queue()
+        if handoff:
+            # MA tracks ownership by state when stream URLs are private. Only
+            # end the previous session in HA. The SJ9 is already playing radio.
+            self._ending_queue = True
+            try:
+                self.async_write_ha_state()
+            finally:
+                self._ending_queue = False
+        super()._handle_coordinator_update()
+
     _attr_icon = "mdi:soundbar"
     _attr_supported_features = (
         Feature.PLAY | Feature.PAUSE | Feature.STOP | Feature.VOLUME_SET |
@@ -22,11 +50,15 @@ class ReflowPlayer(ReflowEntity, MediaPlayerEntity):
 
     @property
     def state(self):
+        if self._ending_queue:
+            return MediaPlayerState.IDLE
         return {"playing": MediaPlayerState.PLAYING, "paused": MediaPlayerState.PAUSED,
                 "buffering": MediaPlayerState.BUFFERING}.get(self.speaker["play"].get("state"), MediaPlayerState.IDLE)
 
     @property
     def _metadata(self):
+        if self._ending_queue:
+            return None, None
         return playback_metadata(self.coordinator.data["info"], self.speaker)
 
     @property
