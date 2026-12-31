@@ -67,7 +67,25 @@ code { font-size: 12.5px; }
   box-shadow: inset 0 1px 0 rgba(255,255,255,.25), 0 18px 40px rgba(0,0,0,.3);
   transform: scale(.9); transition: transform .6s var(--ease); }
 .pochette.en-lecture { transform: none; }
-.pochette.avec-image .pochette-ic { display: none; }
+.pochette.spotify-cover { background: #09262d url("fonds/aurora.svg") center / cover; }
+.spotify-cover .pochette-ic { display: none; }
+#spotify-header { flex-wrap: wrap; }
+#spotify-header strong { font-size: 22px; letter-spacing: -.04em; }
+#spotify-header span, #spotify-status { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+#spotify-status { justify-content: center; font-variant-numeric: tabular-nums; }
+#spotify-status::before, #spotify-header strong::before {
+  content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #1ed760;
+}
+#spotify-header strong::before { width: 14px; height: 14px; margin-right: 8px; }
+#spotify-controls { display: grid; justify-items: center; text-align: center; gap: 9px; }
+#spotify-controls a { background: #1ed760; color: #06160d; text-decoration: none; padding: 11px 24px; }
+#spotify-controls a:hover { background: #49e481; }
+#functions .spotify-source:disabled {
+  background: rgba(30,215,96,.12); border-color: #1ed760; opacity: 1; cursor: default;
+}
+#functions .spotify-source .ic { background: #1ed760; color: #06160d; }
+.lecteur:has(.spotify-cover) .titre-piste b { font-size: 21px; white-space: normal; overflow-wrap: anywhere; }
+.lecteur:has(.spotify-cover) .titre-piste span { white-space: normal; overflow-wrap: anywhere; }
 .pochette-ic { width: 30%; height: 30%; stroke-width: 1.4; color: rgba(255,255,255,.75); }
 .titre-piste { text-align: center; min-width: 0; display: grid; gap: 2px; }
 .titre-piste b { font-size: 17px; font-weight: 600; letter-spacing: -.015em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

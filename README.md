@@ -31,7 +31,8 @@ Original license is retained. The source archive identifier was recorded, not in
 - Controls one LG Music Flow speaker via the original protocol.
 - Web UI supports playback, stop, volume, mute, inputs, sound controls and shared station favorites.
 - Direct mode sends the station URL to the SJ9. Relay mode fetches live MP3, AAC or AAC+ on the gateway and sends a temporary local HTTP URL to the SJ9.
-- The gateway image contains no AirConnect, AirPlay subprocess, Home Assistant gateway integration, MQTT, Spotify service integration, CLI or extra PyPI dependencies. The speaker's pre-existing Spotify input remains a protocol label, not a new integration.
+- When the SJ9 reports Spotify via Google Cast, the web player shows the track, artist, album and duration when available. Start playback from Spotify's device picker. Reflow keeps speaker volume and mute available. Use Spotify for pause, resume and track changes because the tested SJ9 ignored Music Flow transport commands during casting. **Open Spotify** opens the Spotify website only when clicked. Reflow uses local artwork and needs no Spotify credentials.
+- The gateway image contains no AirConnect, AirPlay subprocess, Home Assistant gateway integration, MQTT, Spotify client, CLI or extra PyPI dependencies.
 - Existing HA Music Assistant LG MusicFlow (Legacy) is untouched; concurrent controller compatibility needs testing.
 
 ## Prebuilt live gateway with audio relay

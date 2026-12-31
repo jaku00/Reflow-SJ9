@@ -280,7 +280,18 @@ let connTimer;
 function connecter() {
   const es = new EventSource("api/events");
   es.onopen = () => { clearTimeout(connTimer); bulleCacher(); };
-  es.onerror = () => { clearTimeout(connTimer); connTimer = setTimeout(() => bulle("Connecting to server…", true), 1500); };
+  es.onerror = () => {
+    clearTimeout(connTimer);
+    connTimer = setTimeout(() => {
+      // Reconnecting sends a fresh state snapshot. Don't leave a stale Cast session onscreen.
+      const s = speakers.get(current);
+      if (s?.function === 14 && s.play?.app === "Spotify") {
+        speakers.set(current, {...s, online: false, play: {}});
+        render();
+      }
+      bulle("Connecting to server…", true);
+    }, 1500);
+  };
   es.onmessage = (ev) => {
     const m = JSON.parse(ev.data);
     if (m.type === "state") update(m.state);
@@ -336,10 +347,27 @@ function render() {
   $("speaker").classList.toggle("hors-ligne", !s.online);
 
   // lecture
-  const play = s.online ? s.play || {} : {state: "offline"};
+  const reported = s.online ? s.play || {} : {state: "offline"};
+  const castSession = s.function === 14 && reported.app === "Spotify";
+  const spotify = castSession && ["playing", "paused", "buffering"].includes(reported.state);
+  // Input and track updates arrive separately. Never show an old Cast title on a new input.
+  const play = reported.app === "Spotify" && !spotify
+    ? {state: s.function === 14 ? reported.state : "stopped"} : reported;
+  $("standard-header").hidden = spotify;
+  $("spotify-header").hidden = !spotify;
+  // The SJ9 accepts Music Flow transport commands during Spotify Cast but ignores them.
+  $("transport").hidden = $("stop-row").hidden = castSession;
+  $("playpause").disabled = castSession || !s.online; // also blocks the Space shortcut
+  $("spotify-controls").hidden = !spotify;
+  $("spotify-status").hidden = !spotify;
+  const seconds = play.duration;
+  const duration = Number.isSafeInteger(seconds) && seconds > 0 && seconds < 86400
+    ? " · " + Math.floor(seconds / 60) + ":" + String(seconds % 60).padStart(2, "0") : "";
+  $("spotify-status").textContent = spotify
+    ? ({playing: "Playing", paused: "Paused", buffering: "Buffering"})[play.state] + duration : "";
   const joue = ["playing", "buffering", "reconnecting"].includes(play.state);
   const source = nomSource(s.function);
-  const now = describeNow(nowPlaying, s);
+  const now = describeNow(s.function === 14 ? null : nowPlaying, s);
   $("title").textContent = now.radio ? now.title : play.title || play.app || source;
   const labels = {
     offline: s.recovering ? "Offline · reconnecting…" : "Offline",
@@ -347,12 +375,11 @@ function render() {
     stopped: s.recovering ? "Reconnecting…" : "stopped", error: "Playback error"
   };
   const details = [play.artist, play.album].filter(Boolean).join(" — ");
-  $("subtitle").textContent = labels[play.state] || (now.radio ? now.subtitle : details || play.state) || "";
+  $("subtitle").textContent = spotify ? details || "Google Cast"
+    : labels[play.state] || (now.radio ? now.subtitle : details || play.state) || "";
   const poch = $("artwork");
-  const image = false; // no speaker-supplied external artwork requests
-  poch.classList.toggle("avec-image", image);
+  poch.classList.toggle("spotify-cover", spotify);
   poch.classList.toggle("en-lecture", joue);
-  poch.style.backgroundImage = "";
   poch.classList.toggle("radio", now.radio);
   $("title").parentNode.classList.toggle("radio", now.radio);
   $("station").hidden = !now.radio;
@@ -376,14 +403,22 @@ function render() {
   $("mute-glyph").setAttribute("href", s.muted ? "#i-mute" : "#i-vol");
 
   // sources
-  $("functions").replaceChildren(...(s.functions || []).map((f) => {
+  const sources = s.functions || [];
+  const visible = spotify ? [14, ...sources.filter(f => f !== 14)] : sources;
+  $("functions").replaceChildren(...visible.map((f) => {
     const b = document.createElement("button");
     b.className = "tuile incline lueur";
     b.setAttribute("role", "radio");
     b.setAttribute("aria-checked", f === s.function);
     b.innerHTML = `<span class="ic"><svg class="ico-20"><use href="${icone(f)}"/></svg></span><span><b></b><small></small></span>`;
-    b.querySelector("b").textContent = nomSource(f);
-    b.querySelector("small").textContent = f === s.function ? "active" : "available";
+    const casting = spotify && f === 14;
+    b.querySelector("b").textContent = casting ? "Spotify" : nomSource(f);
+    b.querySelector("small").textContent = casting ? "Google Cast" : f === s.function ? "active" : "available";
+    if (casting) {
+      b.classList.add("spotify-source");
+      b.disabled = true; // status only, never send a fabricated input command
+      return b;
+    }
     if (f === 5) b.setAttribute("aria-controls", "radio-card");
     b.onclick = () => selectSource(f, s.function);
     return b;
