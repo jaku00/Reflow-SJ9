@@ -105,6 +105,44 @@ async def check(hass, server, speaker):
     await asyncio.to_thread(change, "delete", changed)
     await c.async_refresh()
     assert state("station").state == "unavailable"
+
+    # Feed the actual entity consecutive snapshots without sending device commands.
+    from homeassistant.core import callback
+    from homeassistant.const import EVENT_STATE_CHANGED
+    changes = []
+
+    @callback
+    def record(event):
+        if event.data["entity_id"] == entities["player"]:
+            new = event.data["new_state"]
+            changes.append((new.state, new.attributes.get("media_title"),
+                            new.attributes.get("media_content_id")))
+
+    original = c.data
+    def publish(path, title):
+        info = dict(original["info"], now_playing=dict(path=path, station=title))
+        player = dict(original["speaker"], play={"state": "playing"})
+        c.async_set_updated_data(dict(original, info=info, speaker=player))
+
+    publish("music_assistant", url)
+    await hass.async_block_till_done()
+    assert state("player").attributes["media_title"] == "Music Assistant"
+    assert url not in str(state("player").attributes)
+    unsubscribe = hass.bus.async_listen(EVENT_STATE_CHANGED, record)
+    try:
+        publish("relay", "News")
+        publish("relay", "Talk")
+        publish("music_assistant", url)
+        await hass.async_block_till_done()
+        assert changes == [
+            ("idle", None, None),
+            ("playing", "News", "reflow_sj9:radio"),
+            ("playing", "Talk", "reflow_sj9:radio"),
+            ("playing", "Music Assistant", None),
+        ], changes
+    finally:
+        unsubscribe()
+        c.async_set_updated_data(original)
     assert await hass.config_entries.async_unload(entry.entry_id)
     print("PASS UI setup, controls, shared favorites, relay, stale changes and unload")
 
