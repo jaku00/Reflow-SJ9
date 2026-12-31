@@ -36,7 +36,7 @@ const context = { $, URL, api, document: {createElement: element},
   confirm: () => allow };
 vm.runInNewContext(src.slice(src.indexOf("const radioCard"), src.indexOf('$("scan").onclick')), context);
 function playback(s) {
-  const ui = {s, $, nomSource: () => "Network", nowPlaying: null, describeNow: () => ({radio: false})};
+  const ui = {s, $, showCast() {}, nomSource: () => "Network", nowPlaying: null, describeNow: () => ({radio: false})};
   vm.runInNewContext(src.slice(src.indexOf("// lecture"), src.indexOf('const poch =')), ui);
   return $("subtitle").textContent;
 }
@@ -145,6 +145,61 @@ function nowPlayingCard() {
 async function test() {
   nowPlayingCard();
   await diagnostics();
+  const cast = {online: true, function: 14, play: {app: "Spotify", state: "playing",
+    title: "<Track>", artist: "Artist", album: "Album", duration: 181}};
+  playback(cast);
+  assert.equal($("title").textContent, "<Track>");
+  assert.equal($("spotify-status").textContent, "Playing · 3:01");
+  assert.equal($("spotify-header").hidden, false);
+  assert.equal($("transport").hidden, true);
+  assert.equal($("playpause").disabled, true);
+  assert.equal($("stop-row").hidden, true);
+  assert.equal($("spotify-controls").hidden, false);
+  const requests = [];
+  const remote = {$, meta: {spotify_cast: true}, api: async path => {
+    requests.push(path);
+    return {controls: path.endsWith("pause") ? ["play"] : ["pause", "next"]};
+  }};
+  vm.runInNewContext(src.slice(src.indexOf("let castKey"), src.indexOf("function renderEnceintes")), remote);
+  await remote.showCast({id: "demo", ...cast}, true);
+  assert.equal($("cast-pause").hidden, false);
+  assert.equal($("cast-previous").hidden, true);
+  await $("cast-pause").onclick();
+  assert.equal($("cast-play").hidden, false);
+  assert.equal($("cast-next").hidden, true);
+  assert.deepEqual(requests, ["speakers/demo/cast_status", "speakers/demo/cast_pause"]);
+  remote.api = async () => { throw Error("Session ended"); };
+  await $("cast-play").onclick();
+  assert.equal($("cast-error").textContent, "Session ended");
+  assert.equal($("cast-transport").hidden, true);
+  const events = {};
+  const disconnected = { EventSource: function() { return events; }, speakers: new Map([["demo", cast]]),
+    current: "demo", clearTimeout() {}, setTimeout(fn) { fn(); }, bulle() {},
+    render: () => playback(disconnected.speakers.get("demo")) };
+  vm.runInNewContext(src.slice(src.indexOf("let connTimer"), src.indexOf("function update(state)")), disconnected);
+  disconnected.connecter();
+  events.onerror();
+  assert.equal($("spotify-header").hidden, true);
+  assert.equal($("spotify-status").textContent, "");
+  cast.play.state = "paused";
+  assert.equal(playback(cast), "Artist — Album");
+  assert.equal($("spotify-status").textContent, "Paused · 3:01");
+  playback({...cast, play: {app: "Spotify", state: "playing"}});
+  assert.equal($("title").textContent, "Spotify");
+  assert.equal($("spotify-status").textContent, "Playing");
+  for (const change of [{online: false}, {function: 0}, {function: 8},
+    {play: {...cast.play, state: "stopped"}}, {play: {...cast.play, state: "error"}}]) {
+    playback({...cast, ...change});
+    assert.equal($("spotify-header").hidden, true);
+    assert.equal($("spotify-status").textContent, "");
+    assert.notEqual($("title").textContent, "<Track>");
+  }
+  playback({...cast, play: {...cast.play, app: "Other"}});
+  assert.equal($("spotify-header").hidden, true);
+  assert.equal($("transport").hidden, false);
+  assert.equal($("playpause").disabled, false);
+  assert.equal($("stop-row").hidden, false);
+  assert.equal($("spotify-controls").hidden, true);
   const speaker = {online: false, play: {state: "playing", title: "Old station"}};
   assert.equal(playback(speaker), "Offline");
   speaker.recovering = true;

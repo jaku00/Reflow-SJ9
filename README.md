@@ -8,7 +8,7 @@ Independent MIT-licensed fork of Reflow for one LG SJ9 soundbar.
 
 **[Install the single-container gateway](#single-container-setup)** with [docker-compose.yml](docker-compose.yml). It pulls the published image and stores favorites in the project folder. Replace the documentation addresses in your private copy. The separate [optional hardware-free check](SYNOLOGY-CHECK.md) uses test containers and is unnecessary for normal operation.
 
-**Docker gateway 1.6.7** and [Home Assistant releases](https://github.com/jaku00/Reflow-SJ9/releases) use independent versions.
+**Docker gateway 1.7.0** and [Home Assistant releases](https://github.com/jaku00/Reflow-SJ9/releases) use independent versions.
 
 ### Find a radio station (gateway 1.6.0)
 
@@ -31,7 +31,8 @@ Original license is retained. The source archive identifier was recorded, not in
 - Controls one LG Music Flow speaker via the original protocol.
 - Web UI supports playback, stop, volume, mute, inputs, sound controls and shared station favorites.
 - Direct mode sends the station URL to the SJ9. Relay mode fetches live MP3, AAC or AAC+ on the gateway and sends a temporary local HTTP URL to the SJ9.
-- The gateway image contains no AirConnect, AirPlay subprocess, Home Assistant gateway integration, MQTT, Spotify service integration, CLI or extra PyPI dependencies. The speaker's pre-existing Spotify input remains a protocol label, not a new integration.
+- When the SJ9 reports Spotify via Google Cast, the web player shows the track, artist, album and duration when available. Start playback from Spotify's device picker. Reflow keeps speaker volume and mute available. [Optional Cast controls](#spotify-cast-controls) add pause, resume and track changes. **Open Spotify** opens the Spotify website only when clicked. Reflow uses local artwork and needs no Spotify credentials.
+- The gateway image contains no AirConnect, AirPlay subprocess, Home Assistant gateway integration, MQTT, Spotify client, CLI or extra PyPI dependencies.
 - Existing HA Music Assistant LG MusicFlow (Legacy) is untouched; concurrent controller compatibility needs testing.
 
 ## Prebuilt live gateway with audio relay
@@ -45,7 +46,7 @@ select the station again. See [SJ9 device checks](docs/sj9-playback.md).
 
 Open **Online services**. **Relay audio through gateway** starts checked and applies to pasted URLs and favorites. Uncheck for direct playback. Relay mode does not change volume. While the panel is open it shows transferred bytes and retries. The POST play_relay action accepts the same JSON as play_url. Stop ends the session and invalidates the URL.
 
-The relay forwards audio without transcoding. Gateway 1.6.7 handles absent or zero ICY metadata intervals and strips interleaved metadata from positive intervals. It accepts identity, gzip and deflate HTTP bodies with bounded decompression. AAC and AAC+ require speaker decoder support. Saving a favorite does not contact the station or bypass playback checks.
+The relay forwards audio without transcoding. Gateway 1.7.0 handles absent or zero ICY metadata intervals and strips interleaved metadata from positive intervals. It accepts identity, gzip and deflate HTTP bodies with bounded decompression. AAC and AAC+ require speaker decoder support. Saving a favorite does not contact the station or bypass playback checks.
 
 ### Playback status and errors
 
@@ -153,6 +154,20 @@ From a source checkout, build with `docker build -t reflow-local:dev .` and chan
 5. For relay testing use a direct MP3 stream. Check the counters in /api/info while listening. HLS and playlists are outside the relay format.
 6. Test Music Assistant coexistence by starting playback from the two controllers in turn. They may contend for the same speaker or LG protocol session; do not assume coexistence until tested.
 7. Save a favorite and check the same list from another browser.
+
+## Spotify Cast controls
+
+Start a playlist on the SJ9 using Spotify's device picker. The Music Flow commands used for radio did not control Spotify on the tested SJ9. To enable direct controls for an existing Spotify Cast session, allow the gateway to reach **only the configured speaker** on TCP 8009. No additional listening port or container is needed.
+
+On a trusted network, verify the soundbar's address and obtain its certificate fingerprint from a trusted machine. Replace the documentation address below with the speaker IP. This first observation trusts the local network.
+
+```sh
+openssl s_client -connect 192.0.2.29:8009 </dev/null 2>/dev/null | openssl x509 -noout -fingerprint -sha256
+```
+
+Copy the 64 hexadecimal digits after the equals sign, removing colons. In your private Compose file, add `MUSICFLOW_CAST_SHA256: "<64 hex digits>"` under the gateway's existing `environment` and recreate the container using a build with this feature. Leave it unset for metadata and speaker controls only. Never copy someone else's fingerprint. If it changes, check the device and address again before replacing it.
+
+The web player asks the receiver which controls are available. Pause, resume, previous and next apply to the existing session only. Previous may restart the current track depending on Spotify's queue. If an action is unconfirmed, check Spotify before pressing it again. **Check Cast again** reads status without repeating the action.
 
 ## API for future Android app
 

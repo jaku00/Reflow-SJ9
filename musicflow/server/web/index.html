@@ -81,9 +81,13 @@
   <div class="mise-en-page" id="speaker" hidden>
     <!-- Playback -->
     <section class="carte lecteur" aria-label="Playback">
-      <div class="lecteur-tete">
+      <div class="lecteur-tete" id="standard-header">
         <span class="lbl">Playback</span>
         <span class="lbl en-direct" id="live-badge" hidden><i class="dot ok"></i>Live radio</span>
+      </div>
+      <div class="lecteur-tete" id="spotify-header" hidden>
+        <strong>Spotify</strong>
+        <span><svg class="ico-16" aria-hidden="true"><use href="#i-cast"/></svg> Google Cast</span>
       </div>
       <div class="pochette" id="artwork"><svg class="pochette-ic"><use href="#i-note" id="art-glyph"/></svg><span class="initiales" id="initials" aria-hidden="true"></span></div>
       <p class="station" id="station" hidden></p>
@@ -91,6 +95,7 @@
         <b id="title">—</b>
         <span class="discret" id="subtitle"></span>
       </div>
+      <div id="spotify-status" role="status" hidden></div>
       <details class="flux" id="stream-details" hidden>
         <summary><span id="stream-summary"></span></summary>
         <table class="infos">
@@ -103,7 +108,21 @@
       </details>
       <p class="discret petit diagnostic" id="transfer-status" role="status" hidden></p>
       <p class="petit diagnostic erreur" id="playback-error" role="alert" hidden></p>
-      <div class="transport">
+      <div id="spotify-controls" hidden>
+        <div class="transport" id="cast-transport" hidden>
+          <button class="bouton-rond grand-rond" id="cast-previous" aria-label="Previous Spotify track" hidden><svg><use href="#i-prev"/></svg></button>
+          <button class="bouton-lecture" id="cast-play" aria-label="Resume Spotify" hidden><svg><use href="#i-play"/></svg></button>
+          <button class="bouton-lecture" id="cast-pause" aria-label="Pause Spotify" hidden><svg><use href="#i-pause"/></svg></button>
+          <button class="bouton-rond grand-rond" id="cast-next" aria-label="Next Spotify track" hidden><svg><use href="#i-next"/></svg></button>
+        </div>
+        <span id="cast-error" role="alert" class="petit erreur" hidden></span>
+        <button id="cast-retry" class="bouton" hidden>Check Cast again</button>
+        <div id="cast-fallback">
+          <a class="bouton" href="https://open.spotify.com/" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">Open Spotify ↗</a>
+          <span class="petit discret">Use Spotify to pause, resume or skip.</span>
+        </div>
+      </div>
+      <div class="transport" id="transport">
         <button class="bouton-rond grand-rond" data-act="previous" aria-label="Previous"><svg><use href="#i-prev"/></svg></button>
         <button class="bouton-lecture" id="playpause" aria-label="Playback"><svg><use href="#i-play" id="pp-glyph"/></svg></button>
         <button class="bouton-rond grand-rond" data-act="next" aria-label="Next"><svg><use href="#i-next"/></svg></button>
@@ -113,7 +132,7 @@
         <div class="curseur" id="volume" aria-label="Volume"></div>
         <span class="vol-valeur k" id="volval">0</span>
       </div>
-      <div class="ligne">
+      <div class="ligne" id="stop-row">
         <button type="button" class="bouton plein" data-act="stop">Stop</button>
       </div>
     </section>
