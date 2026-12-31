@@ -1,4 +1,4 @@
-# Reflow Android v0.2.0 preview
+# Reflow Android v0.3.0 preview
 
 Requires Android 17 (API 37) or later. Open this directory as a Gradle project with Gradle 9.6.1, JDK 21, Android SDK 37.0 and Build Tools 37.0.0. Run `gradle testDebugUnitTest lintDebug assembleDebug`. Install `build/outputs/apk/debug/Reflow-debug.apk`. Keep the same local debug keystore for test upgrades.
 
@@ -8,8 +8,14 @@ Open **Radio** to read the existing shared favorites. Tap a station to request g
 
 Manage favorites in the web interface. Radio refreshes automatically while visible, or tap **Refresh**. The app does not import, edit or overwrite the gateway's favorites.ini. Player displays embedded JPEG/PNG data or local fallback art and the quality observed by the gateway.
 
+## Sound and playback
+
+Player and Radio share a volume preview and a mute toggle. Drag the slider, then tap Apply to send a level from 0 to 100. Cancel discards the preview. If another controller changes the level or mute state, check the new reading before adjusting again. Muting does not send a volume command. Opening the app and reconnecting only read state.
+
+While visible, the app polls the gateway about every 1.5 seconds after each successful online read. Speaker playback and gateway relay diagnostics are separate. A reported playing state does not establish audible output. Commands are checked against fresh state and writes are never automatically repeated.
+
 ## Device checks
 
-Upgrade over v0.1.0, confirm saved settings, test LAN permission denial and recovery, then compare the list with the web dashboard. Test play, phone disconnection, reconnection and stop. Confirm audio separately from UI status.
+Upgrade over v0.2.0, confirm saved settings, test LAN permission denial and recovery, then compare the list with the web dashboard. Test play, phone disconnection, reconnection and stop. Confirm audio separately from UI status.
 
 GitHub prereleases are for direct testing. Future APKDock delivery is tracked in [#41](https://github.com/jaku00/Reflow-SJ9/issues/41). This build has no automatic updater.

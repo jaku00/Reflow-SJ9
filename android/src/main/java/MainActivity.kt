@@ -30,6 +30,9 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.*
+import kotlin.math.roundToInt
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 
 private val lavender = Color(0xFFC5B9FF)
 private val mint = Color(0xFF81ECCE)
@@ -124,6 +127,10 @@ private fun Reflow(initialHost: String, initialPort: String, save: (Gateway) -> 
     val settings = page == 2
     val savedGateway = remember(saved,savedPort) { Gateway.parse(saved,savedPort) }
     var sending by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    var adjusting by remember { mutableStateOf(false) }
+    var feedback by remember(savedGateway) { mutableStateOf("") }
+    var revision by remember { mutableIntStateOf(0) }
     var tested by rememberSaveable { mutableStateOf(false) }
     var attempt by remember { mutableIntStateOf(0) }
     val changed = host != saved || port != savedPort
@@ -132,15 +139,25 @@ private fun Reflow(initialHost: String, initialPort: String, save: (Gateway) -> 
         else if (tested || !changed) draft else null
     val owner = LocalLifecycleOwner.current
     var status by remember(endpoint?.host,endpoint?.port,attempt) { mutableStateOf<Status?>(null) }
-    LaunchedEffect(endpoint?.host,endpoint?.port,owner,attempt) {
+    LaunchedEffect(endpoint?.host,endpoint?.port,owner,attempt,revision) {
         val target = endpoint ?: return@LaunchedEffect
+        val started = revision
+        if (adjusting) return@LaunchedEffect
         owner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
-            status = null
-            while (isActive) {
-                status = withContext(Dispatchers.IO) { runCatching { target.read() }.getOrDefault(Status()) }
-                delay(if (status?.online == true) 3500L else 6000L)
+            try {
+                while (isActive && revision == started) {
+                    val next = withContext(Dispatchers.IO) { runCatching { target.read() }.getOrDefault(Status()) }
+                    if (revision != started) break
+                    status = next
+                    delay(if (next.online == true) 1500L else 5000L)
+                }
+            } finally {
+                if (revision == started) status = null
             }
         }
+    }
+    LaunchedEffect(feedback) {
+        if (feedback.isNotBlank()) { delay(6000); feedback = "" }
     }
     val current = status
     val connected = !current?.version.isNullOrEmpty()
@@ -163,7 +180,10 @@ private fun Reflow(initialHost: String, initialPort: String, save: (Gateway) -> 
             (fadeIn(tween(190)) + slideInVertically { it/24 }) togetherWith fadeOut(tween(110))
         },label = "Page") { screen ->
             if (screen == 1 && savedGateway != null) {
-                RadioScreen(savedGateway,current,sending) { sending = it }
+                RadioScreen(savedGateway,current,sending || adjusting) {
+                    sending = it
+                    if (!it) revision++
+                }
                 return@AnimatedContent
             }
             val setup = screen == 2
@@ -201,13 +221,42 @@ private fun Reflow(initialHost: String, initialPort: String, save: (Gateway) -> 
                     Column(Modifier.fillMaxWidth(),horizontalAlignment=Alignment.CenterHorizontally) {
                         Cover(current.art)
                         Spacer(Modifier.height(20.dp))
-                        Text(current.state.uppercase(),color=mint,letterSpacing=2.sp,fontSize=12.sp)
+                        Text(current.playbackLabel.uppercase(),color=mint,letterSpacing=1.sp,fontSize=12.sp)
+                        current.details["Station"]?.takeIf { it != current.title }?.let {
+                            Text(it,color=lavender,fontSize=16.sp)
+                        }
                         Text(current.title,color=Color.White,fontWeight=FontWeight.Bold,fontSize=25.sp)
                         if(current.artist.isNotBlank()) Text(current.artist,color=lavender,fontSize=18.sp)
                     }
                     Glass {
                         Text("Source & quality",color=lavender,fontWeight=FontWeight.Bold)
                         current.details.forEach { (k,v) -> Detail(k,v) }
+                    }
+                }
+            }
+        }
+        if (!settings && current?.online == true && savedGateway != null) {
+            SoundBar(current, sending || adjusting, if (adjusting) "Checking speaker…" else feedback) { change ->
+                if (!sending && !adjusting && status == current) {
+                    adjusting = true
+                    revision++
+                    feedback = ""
+                    scope.launch {
+                        try {
+                            val outcome = withContext(Dispatchers.IO) {
+                                try { savedGateway.sound.apply(current,change) }
+                                catch (e: CancellationException) { throw e }
+                                catch (_: Exception) { Outcome.FAILED }
+                            }
+                            feedback = outcome.message
+                            val fresh = withContext(Dispatchers.IO) {
+                                runCatching { savedGateway.read() }.getOrDefault(Status())
+                            }
+                            status = fresh.takeIf { owner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) }
+                        } finally {
+                            adjusting = false
+                            revision++
+                        }
                     }
                 }
             }
@@ -221,7 +270,7 @@ private fun Reflow(initialHost: String, initialPort: String, save: (Gateway) -> 
                     page=index
                     if (index != 2) { host=saved; port=savedPort; tested=false }
                 },Modifier.weight(1f).background(tint,pill).heightIn(min=48.dp),
-                    enabled=!sending && (index==2 || saved.isNotEmpty())) { Text(name,color=if(selected) Color.White else soft) }
+                    enabled=!adjusting && !sending && (index==2 || saved.isNotEmpty())) { Text(name,color=if(selected) Color.White else soft) }
             }
         }
     }
@@ -282,7 +331,7 @@ private fun RadioScreen(gateway: Gateway, status: Status?, sending: Boolean, bus
                     status == null -> "Checking gateway…"
                     !reachable -> "Gateway unavailable · retrying"
                     !online -> "Speaker unavailable"
-                    else -> listOf(status.state.uppercase(),status.details["Station"] ?: status.title)
+                    else -> listOf(status.playbackLabel,status.details["Station"] ?: status.title)
                         .filter { it.isNotBlank() }.joinToString(" · ")
                 },color=if(online) mint else soft,maxLines=2,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                 if (notice.isNotBlank()) Text(notice,color=soft,maxLines=2,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis)
@@ -317,5 +366,42 @@ private fun RadioScreen(gateway: Gateway, status: Status?, sending: Boolean, bus
                 Text("▶",Modifier.background(Color(0x336F5EEA),pill).padding(10.dp),color=lavender)
             }
         }
+    }
+}
+
+@Composable
+private fun SoundBar(s: Status, busy: Boolean, notice: String, send: (Adjustment) -> Unit) {
+    val level = s.volume
+    val muted = s.muted
+    if (level == null || muted == null || !validSpeakerId(s.speakerId)) {
+        Text("Volume unavailable", color = soft)
+        return
+    }
+    var preview by remember(s.speakerId, level, muted, busy) { mutableStateOf<Int?>(null) }
+    val shape = RoundedCornerShape(24.dp)
+    Column(Modifier.widthIn(max = 540.dp).fillMaxWidth().background(
+        Brush.horizontalGradient(listOf(Color(0xFF322D51),Color(0xFF1D1B30))),shape)
+        .border(1.dp,Color(0x55CDBDFF),shape).padding(horizontal = 12.dp, vertical = 4.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Vol $level", color = Color.White, fontWeight = FontWeight.Bold)
+            Slider(value = (preview ?: level).toFloat(),
+                onValueChange = { preview = it.roundToInt().coerceIn(0,100) },
+                valueRange = 0f..100f, enabled = !busy,
+                modifier = Modifier.weight(1f).padding(horizontal = 8.dp)
+                    .semantics { contentDescription = "Preview volume" })
+            FilledTonalButton(onClick = { send(Adjustment.Mute(!muted)) }, enabled = !busy,
+                contentPadding = PaddingValues(horizontal = 12.dp)) {
+                Text(if (muted) "Unmute" else "Mute")
+            }
+        }
+        preview?.takeIf { it != level }?.let { target ->
+            Row(Modifier.fillMaxWidth(),horizontalArrangement = Arrangement.End) {
+                TextButton({ preview = null }) { Text("Cancel") }
+                Button({ send(Adjustment.Volume(target)) }, enabled = !busy) {
+                    Text("Apply $target")
+                }
+            }
+        }
+        if (notice.isNotBlank()) Text(notice, color = soft, fontSize = 14.sp)
     }
 }

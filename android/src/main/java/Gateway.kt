@@ -59,11 +59,13 @@ class Gateway private constructor(val host: String, val port: Int) {
 
     fun read() = snapshot { request(it,null) }
     val radio = RadioApi(::request)
+    val sound = SoundApi(::read, ::request)
 }
 
 data class Status(val version: String = "", val online: Boolean? = null,
     val state: String = "", val title: String = "", val artist: String = "",
-    val details: Map<String,String> = emptyMap(), val art: String = "", val speakerId: String = "")
+    val details: Map<String,String> = emptyMap(), val art: String = "", val speakerId: String = "",
+    val volume: Int? = null, val muted: Boolean? = null, val relayStatus: String = "")
 
 private fun JSONObject.text(key: String) = (opt(key) as? String).orEmpty().take(180)
     .filterNot { it.isISOControl() || it in '\u202a'..'\u202e' }.trim()
@@ -81,7 +83,19 @@ fun snapshot(fetch: (String) -> String): Status {
         "Microphone", "Google Cast", "Optical / ARC", "LG Optical", "USB").getOrNull(input)
         ?: if (input == 200) "Alarm" else "SJ9"
     val play = s.optJSONObject("play") ?: JSONObject()
-    val state = play.text("state")
+    val state = when (val reported = play.text("state")) {
+        "playing", "paused", "stopped", "buffering", "reconnecting", "error" -> reported
+        else -> "unknown"
+    }
+    val relay = info.optJSONObject("relay")
+    val relayStatus = when {
+        s.optBoolean("recovering") -> "Reconnecting"
+        input != 0 -> ""
+        relay?.text("state") == "failed" -> "Stream failed"
+        relay?.text("state") == "connecting" -> "Connecting to stream"
+        relay?.text("state") == "buffering" && state !in listOf("stopped","paused","error") -> "Relay buffering"
+        else -> ""
+    }
     val active = state in listOf("playing", "paused", "buffering", "reconnecting")
     val now = info.optJSONObject("now_playing")?.takeIf { active && input == 0 }
     val track = when {
@@ -96,7 +110,6 @@ fun snapshot(fetch: (String) -> String): Status {
     track.optInt("duration").takeIf { it in 1..86399 }?.let {
         details["Duration"] = "${it/60}:" + (it%60).toString().padStart(2,'0')
     }
-    if (s.has("volume")) details["Volume"] = if (s.optBoolean("muted")) "Muted" else s.optInt("volume").toString()
     val q = now?.optJSONObject("quality")
     if (now != null) details["Stream"] = when(now.text("path")) {
         "music_assistant" -> "Music Assistant relay"
@@ -120,5 +133,6 @@ fun snapshot(fetch: (String) -> String): Status {
         it.startsWith("data:image/jpeg;base64,") || it.startsWith("data:image/png;base64,")
     }.orEmpty()
     return Status(version,true,state,track.text("title").ifBlank { station.ifBlank { source } },
-        track.text("artist"),details.filterValues(String::isNotBlank),art,s.optString("id"))
+        track.text("artist"),details.filterValues(String::isNotBlank),art,s.optString("id"),
+        (s.opt("volume") as? Int)?.takeIf { it in 0..100 }, s.opt("muted") as? Boolean, relayStatus)
 }
