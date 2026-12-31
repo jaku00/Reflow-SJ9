@@ -16,10 +16,12 @@ RUN sh build/patch.sh patches sources && sh build/build.sh sources policy out
 RUN sh build/licenses.sh sources licenses
 
 FROM ${ALPINE_IMAGE}
+# Keep the package database but omit the timestamped build log.
 RUN apk add --no-cache \
       apk-tools=3.0.15-r0 libapk=3.0.15-r0 busybox=1.38.0-r13 busybox-binsh=1.38.0-r13 \
       ssl_client=1.38.0-r13 flac-libs=1.5.0-r0 jansson=2.15.1-r0 libcrypto3=3.5.10-r0 \
-      libogg=1.3.6-r0 libssl3=3.5.10-r0 musl=1.2.6-r9 musl-utils=1.2.6-r9
+      libogg=1.3.6-r0 libssl3=3.5.10-r0 musl=1.2.6-r9 musl-utils=1.2.6-r9 \
+    && rm -f /var/log/apk.log
 COPY --from=build /build/out/airupnp /build/out/aircast /usr/local/bin/
 COPY --from=build /build/licenses /usr/local/share/licenses/airconnect
 COPY sources.lock /usr/local/share/licenses/airconnect/
