@@ -24,14 +24,23 @@ class Gateway private constructor(val host: String, val port: Int) {
         }
     }
 
-    private fun get(path: String): String {
+    private fun request(path: String, body: String?): String {
         val c = URL("http", host, port, "/api/$path").openConnection(Proxy.NO_PROXY) as HttpURLConnection
         try {
             c.instanceFollowRedirects = false
             c.useCaches = false
             c.connectTimeout = 2500
-            c.readTimeout = 3000
+            c.readTimeout = if (body == null) 4000 else 23000
             c.setRequestProperty("Accept", "application/json")
+            if (body != null) {
+                val bytes = body.toByteArray()
+                require(bytes.size <= 8192)
+                c.requestMethod = "POST"
+                c.doOutput = true
+                c.setFixedLengthStreamingMode(bytes.size)
+                c.setRequestProperty("Content-Type","application/json")
+                c.outputStream.use { it.write(bytes) }
+            }
             check(c.responseCode == 200)
             return c.inputStream.use { stream ->
                 val out = ByteArrayOutputStream()
@@ -40,7 +49,7 @@ class Gateway private constructor(val host: String, val port: Int) {
                 while (true) {
                     val count = stream.read(block)
                     if (count < 0) break
-                    check(out.size() + count <= 524288 && System.nanoTime() - start < 5_000_000_000L)
+                    check(out.size() + count <= 2097152 && System.nanoTime() - start < 5_000_000_000L)
                     out.write(block, 0, count)
                 }
                 out.toString("UTF-8")
@@ -48,12 +57,13 @@ class Gateway private constructor(val host: String, val port: Int) {
         } finally { c.disconnect() }
     }
 
-    fun read() = snapshot(::get)
+    fun read() = snapshot { request(it,null) }
+    val radio = RadioApi(::request)
 }
 
 data class Status(val version: String = "", val online: Boolean? = null,
     val state: String = "", val title: String = "", val artist: String = "",
-    val details: Map<String,String> = emptyMap(), val art: String = "")
+    val details: Map<String,String> = emptyMap(), val art: String = "", val speakerId: String = "")
 
 private fun JSONObject.text(key: String) = (opt(key) as? String).orEmpty().take(180)
     .filterNot { it.isISOControl() || it in '\u202a'..'\u202e' }.trim()
@@ -110,5 +120,5 @@ fun snapshot(fetch: (String) -> String): Status {
         it.startsWith("data:image/jpeg;base64,") || it.startsWith("data:image/png;base64,")
     }.orEmpty()
     return Status(version,true,state,track.text("title").ifBlank { station.ifBlank { source } },
-        track.text("artist"),details.filterValues(String::isNotBlank),art)
+        track.text("artist"),details.filterValues(String::isNotBlank),art,s.optString("id"))
 }

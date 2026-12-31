@@ -1,7 +1,15 @@
-# Reflow Android preview
+# Reflow Android v0.2.0 preview
 
-Open this directory as a Gradle project. Use Gradle 8.11.1, JDK 21, Android SDK 35 and Build Tools 35.0.0. Run `gradle testDebugUnitTest lintDebug assembleDebug`. Install `build/outputs/apk/debug/Reflow-debug.apk` on Android 8 or later. Keep the same local debug keystore for upgrades.
+Requires Android 17 (API 37) or later. Open this directory as a Gradle project with Gradle 9.6.1, JDK 21, Android SDK 37.0 and Build Tools 37.0.0. Run `gradle testDebugUnitTest lintDebug assembleDebug`. Install `build/outputs/apk/debug/Reflow-debug.apk`. Keep the same local debug keystore for test upgrades.
 
-Use a trusted LAN. Enter the private IPv4 address and port of your Reflow gateway. Test and save. No deployment change or bundled address is required. Android permits cleartext for the user-configurable HTTP endpoint. Gateway.kt restricts destinations at runtime to numeric private IPv4, fixed paths, no redirects and no proxy. Do not expose the gateway to the internet.
+Allow local network access. Use a trusted LAN. Enter the private IPv4 address and port of your Reflow gateway, test and save. Android permits cleartext for the user-configurable HTTP endpoint. Gateway.kt restricts destinations at runtime to numeric private IPv4, fixed API routes, no redirects and no proxy. Do not expose the gateway to the internet.
 
-This preview polls while visible and sends no playback commands. Confirm the two online indicators, close and reopen to verify persistence, disconnect Wi-Fi and reconnect to test recovery. Compare the player with the web dashboard. Remote artwork links are ignored. Embedded JPEG/PNG data and local fallback art are supported. Quality describes the stream observed by the gateway.
+Open **Radio** to read the existing shared favorites. Tap a station to request gateway relay playback, or tap **Stop** to stop speaker playback. Both commands affect the shared soundbar. The phone never opens a station stream. Acknowledgment means the gateway accepted a command. The separate speaker state comes from polling and can lag. After a timeout, check playback before retrying.
+
+Manage favorites in the web interface. Radio refreshes automatically while visible, or tap **Refresh**. The app does not import, edit or overwrite the gateway's favorites.ini. Player displays embedded JPEG/PNG data or local fallback art and the quality observed by the gateway.
+
+## Device checks
+
+Upgrade over v0.1.0, confirm saved settings, test LAN permission denial and recovery, then compare the list with the web dashboard. Test play, phone disconnection, reconnection and stop. Confirm audio separately from UI status.
+
+GitHub prereleases are for direct testing. Future APKDock delivery is tracked in [#41](https://github.com/jaku00/Reflow-SJ9/issues/41). This build has no automatic updater.

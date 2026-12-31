@@ -5,6 +5,9 @@ import android.os.Bundle
 import android.util.Base64
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
@@ -40,7 +43,27 @@ class MainActivity : ComponentActivity() {
         val prefs = getSharedPreferences("gateway", MODE_PRIVATE)
         setContent {
             MaterialTheme(colorScheme = darkColorScheme(primary = lavender)) {
-                Reflow(prefs.getString("host","").orEmpty(), prefs.getString("port","8085").orEmpty()) { g ->
+                val permission = android.Manifest.permission.ACCESS_LOCAL_NETWORK
+                fun allowed() = checkSelfPermission(permission) == android.content.pm.PackageManager.PERMISSION_GRANTED
+                var granted by remember { mutableStateOf(allowed()) }
+                val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted = it }
+                LifecycleResumeEffect(Unit) {
+                    granted = allowed()
+                    onPauseOrDispose { }
+                }
+                if (!granted) {
+                    Column(Modifier.fillMaxSize().background(Color(0xFF131129)).safeDrawingPadding()
+                        .verticalScroll(rememberScrollState()).padding(24.dp), verticalArrangement = Arrangement.Center) {
+                        Glass {
+                            Text("Connect to Reflow",fontSize=26.sp,color=Color.White)
+                            Text("Allow local network access to reach your gateway and play shared favorites. If prompted only once, you can also enable access in Android app permissions.",color=soft)
+                            Button({ ask.launch(permission) }) { Text("Allow local network") }
+                            TextButton({ startActivity(android.content.Intent(
+                                android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                android.net.Uri.parse("package:$packageName"))) }) { Text("App settings") }
+                        }
+                    }
+                } else Reflow(prefs.getString("host","").orEmpty(), prefs.getString("port","8085").orEmpty()) { g ->
                     prefs.edit().putString("host",g.host).putString("port",g.port.toString()).apply()
                 }
             }
@@ -97,12 +120,15 @@ private fun Reflow(initialHost: String, initialPort: String, save: (Gateway) -> 
     var savedPort by rememberSaveable { mutableStateOf(initialPort) }
     var host by rememberSaveable { mutableStateOf(saved) }
     var port by rememberSaveable { mutableStateOf(savedPort) }
-    var settings by rememberSaveable { mutableStateOf(saved.isBlank()) }
+    var page by rememberSaveable { mutableIntStateOf(if (saved.isBlank()) 2 else 0) }
+    val settings = page == 2
+    val savedGateway = remember(saved,savedPort) { Gateway.parse(saved,savedPort) }
+    var sending by remember { mutableStateOf(false) }
     var tested by rememberSaveable { mutableStateOf(false) }
     var attempt by remember { mutableIntStateOf(0) }
     val changed = host != saved || port != savedPort
     val draft = remember(host,port) { Gateway.parse(host,port) }
-    val endpoint = if (!settings) Gateway.parse(saved,savedPort)
+    val endpoint = if (!settings) savedGateway
         else if (tested || !changed) draft else null
     val owner = LocalLifecycleOwner.current
     var status by remember(endpoint?.host,endpoint?.port,attempt) { mutableStateOf<Status?>(null) }
@@ -133,9 +159,14 @@ private fun Reflow(initialHost: String, initialPort: String, save: (Gateway) -> 
             Text("∞  Reflow",color = Color.White,fontWeight = FontWeight.Bold,fontSize = 22.sp)
             Text("●  SJ9 · $speaker",color = if(current?.online == true) mint else soft)
         }
-        AnimatedContent(settings,Modifier.weight(1f),transitionSpec = {
+        AnimatedContent(page,Modifier.weight(1f),transitionSpec = {
             (fadeIn(tween(190)) + slideInVertically { it/24 }) togetherWith fadeOut(tween(110))
-        },label = "Page") { setup ->
+        },label = "Page") { screen ->
+            if (screen == 1 && savedGateway != null) {
+                RadioScreen(savedGateway,current,sending) { sending = it }
+                return@AnimatedContent
+            }
+            val setup = screen == 2
             Column(Modifier.fillMaxSize().widthIn(max = 540.dp).verticalScroll(rememberScrollState())
                 .padding(vertical = 14.dp),verticalArrangement = Arrangement.spacedBy(20.dp)) {
                 Text(if(setup) "Connection" else "Now playing",color = Color.White,
@@ -162,7 +193,7 @@ private fun Reflow(initialHost: String, initialPort: String, save: (Gateway) -> 
                 }
                 if(setup) {
                     Button({
-                        draft?.let { save(it); saved=host; savedPort=port; tested=false; settings=false }
+                        draft?.let { save(it); saved=host; savedPort=port; tested=false; page=0 }
                     },Modifier.fillMaxWidth().heightIn(min=54.dp),enabled=draft!=null && connected) {
                         Text("Save and open player")
                     }
@@ -183,14 +214,107 @@ private fun Reflow(initialHost: String, initialPort: String, save: (Gateway) -> 
         }
         Row(Modifier.padding(vertical=10.dp).widthIn(max=420.dp).shadow(12.dp,pill)
             .background(Color(0xFF242338),pill).border(1.dp,Color(0x55CDBDFF),pill).padding(6.dp)) {
-            listOf("Player","Connection").forEachIndexed { index,name ->
-                val selected = settings == (index==1)
+            listOf("Player","Radio","Settings").forEachIndexed { index,name ->
+                val selected = page == index
                 val tint by animateColorAsState(if(selected) Color(0xFF6950C6) else Color.Transparent,label="Tab")
                 TextButton({
-                    settings=index==1
-                    if (!settings) { host=saved; port=savedPort; tested=false }
+                    page=index
+                    if (index != 2) { host=saved; port=savedPort; tested=false }
                 },Modifier.weight(1f).background(tint,pill).heightIn(min=48.dp),
-                    enabled=index==1 || saved.isNotEmpty()) { Text(name,color=if(selected) Color.White else soft) }
+                    enabled=!sending && (index==2 || saved.isNotEmpty())) { Text(name,color=if(selected) Color.White else soft) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RadioScreen(gateway: Gateway, status: Status?, sending: Boolean, busy: (Boolean) -> Unit) {
+    val scope = rememberCoroutineScope()
+    val owner = LocalLifecycleOwner.current
+    val online = status?.online == true && status.speakerId.isNotBlank()
+    val reachable = !status?.version.isNullOrEmpty()
+    var stations by remember(gateway) { mutableStateOf<List<Favorite>?>(null) }
+    var failed by remember { mutableStateOf(false) }
+    var refresh by remember { mutableIntStateOf(0) }
+    var notice by remember { mutableStateOf("") }
+
+    LaunchedEffect(gateway,refresh,owner,reachable) {
+        stations = null
+        failed = false
+        if (!reachable) return@LaunchedEffect
+        owner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (isActive) {
+                val result = withContext(Dispatchers.IO) { runCatching { gateway.radio.favorites() } }
+                stations = result.getOrNull()
+                failed = result.isFailure
+                delay(12000)
+            }
+        }
+    }
+
+    fun send(station: Favorite?) {
+        if (sending || !online) return
+        busy(true)
+        val label = station?.name ?: "Stop"
+        notice = "Sending · $label"
+        scope.launch {
+            try {
+                val result = withContext(Dispatchers.IO) {
+                    runCatching { gateway.radio.send(status.speakerId,station) }
+                }
+                notice = if (result.isSuccess) "Gateway accepted · $label"
+                    else "Request failed or timed out. Check playback before retrying."
+            } finally { busy(false) }
+        }
+    }
+
+    androidx.compose.foundation.lazy.LazyColumn(Modifier.fillMaxSize(),
+        verticalArrangement=Arrangement.spacedBy(12.dp),contentPadding=PaddingValues(vertical=12.dp)) {
+        item {
+            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
+                Text("Radio",Modifier.weight(1f),fontSize=32.sp,fontWeight=FontWeight.Bold,color=Color.White)
+                TextButton({ refresh++ },enabled=reachable && !sending) { Text("Refresh") }
+            }
+        }
+        stickyHeader {
+            Glass {
+                Text(when {
+                    status == null -> "Checking gateway…"
+                    !reachable -> "Gateway unavailable · retrying"
+                    !online -> "Speaker unavailable"
+                    else -> listOf(status.state.uppercase(),status.details["Station"] ?: status.title)
+                        .filter { it.isNotBlank() }.joinToString(" · ")
+                },color=if(online) mint else soft,maxLines=2,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                if (notice.isNotBlank()) Text(notice,color=soft,maxLines=2,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                Button({ send(null) },Modifier.fillMaxWidth().heightIn(min=50.dp),enabled=online && !sending) {
+                    Text("■   Stop")
+                }
+            }
+        }
+        item {
+            Text("Shared favorites",fontSize=21.sp,fontWeight=FontWeight.Bold,color=Color.White)
+            val message = when {
+                !reachable -> "Connect to the gateway to load favorites."
+                failed -> "Could not load favorites. Retrying automatically."
+                stations == null -> "Loading favorites…"
+                stations.isNullOrEmpty() -> "No favorites yet. Add stations in the Reflow web interface."
+                else -> ""
+            }
+            if (message.isNotBlank()) Text(message,color=soft,modifier=Modifier.padding(top=10.dp))
+        }
+        val rows = stations.orEmpty()
+        items(rows.size) { i ->
+            val station = rows[i]
+            val active = status?.details?.get("Station") == station.name
+            val shape = RoundedCornerShape(22.dp)
+            Row(Modifier.fillMaxWidth().clip(shape).background(Brush.horizontalGradient(
+                listOf(if(active) Color(0xFF524690) else Color(0xFF312D4B),Color(0xFF1E1C34))))
+                .border(1.dp,if(active) lavender else Color(0x40CABEFF),shape)
+                .clickable(enabled=online && !sending,onClickLabel="Play station") { send(station) }
+                .padding(16.dp),verticalAlignment=Alignment.CenterVertically) {
+                Text(station.name,Modifier.weight(1f),color=if(online) Color.White else soft,
+                    fontWeight=FontWeight.SemiBold,fontSize=18.sp)
+                Text("▶",Modifier.background(Color(0x336F5EEA),pill).padding(10.dp),color=lavender)
             }
         }
     }
