@@ -13,9 +13,7 @@ RUN sh build/fetch.sh sources.lock sources
 COPY patches ./patches
 COPY src ./policy
 RUN sh build/patch.sh patches sources && sh build/build.sh sources policy out
-RUN mkdir licenses && for name in $(ls sources); do \
-      for file in sources/"$name"/LICENSE* sources/"$name"/COPYING*; do \
-        if [ -f "$file" ]; then cp "$file" "licenses/$name.txt"; fi; done; done
+RUN sh build/licenses.sh sources licenses
 
 FROM ${ALPINE_IMAGE}
 RUN apk add --no-cache \

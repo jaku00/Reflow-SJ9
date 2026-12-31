@@ -66,7 +66,7 @@ UDP 5353 is shared with the Bonjour service of the host. Whether that works on D
 
 ## Development
 
-`sources.lock` lists the exact commits, `patches/` the changes to each of them and `src/` the access policy. CI ([workflow](../.github/workflows/airconnect.yml)) builds the image twice and compares the programs, scans it and tests it with mock devices on an isolated Docker network. It never publishes an image. With Docker on Linux:
+`sources.lock` lists the exact commits, `patches/` the changes to each of them and `src/` the access policy. CI ([workflow](../.github/workflows/airconnect.yml)) builds the image twice and compares the runtime configuration and normalized filesystem, scans it and tests it with mock devices on an isolated Docker network. It never publishes an image. With Docker on Linux:
 
 ```sh
 docker build -t reflow-airconnect:local airconnect
@@ -78,4 +78,4 @@ bash airconnect/tests/network.sh reflow-airconnect:local cast
 
 If the build reports an unavailable Alpine package, refresh the base digest and pins in the Dockerfile. Findings and sources are in the [audit](../docs/airconnect-audit.md).
 
-AirConnect and most of its libraries are MIT licensed. mdnssd states GPLv3 in its header, so an image containing it falls under the GPL if you pass it on. The image carries the license texts, the source list and the patches in `/usr/local/share/licenses/airconnect`.
+AirConnect and most of its libraries are MIT licensed. mdnssd states GPLv3 in its header, so an image containing it falls under the GPL if you pass it on. The image carries the license texts grouped by component under their original filenames, the source list and the patches in `/usr/local/share/licenses/airconnect`.

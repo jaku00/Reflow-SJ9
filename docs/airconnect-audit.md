@@ -14,7 +14,7 @@ Stock AirConnect 1.12.8 should not be run on a home network: any device on it ca
 | --- | --- |
 | Source identity | Git fetches every component by full commit hash. AirConnect's submodule entries point to the same commits |
 | No prebuilt code | Only listed source paths are checked out, and the build stops if it finds a library, archive or program |
-| Compiled programs repeat | CI builds twice without cache and compares both programs byte for byte |
+| Runtime reproducibility | CI compares Docker runtime configuration and normalized filesystem exports from two uncached builds, including libraries, permissions, ownership, links and file hashes. This excludes timestamps, layer history and archive ordering |
 | Known vulnerabilities in Alpine packages | Trivy scan in CI, which fails on critical findings with a fix. On 29 December 2026 it found none in 23 packages |
 | Hostile input | CI sends malformed RTSP, RTP, ALAC, DMAP, mDNS and Cast data to a build with AddressSanitizer and UndefinedBehaviorSanitizer |
 | Start, playback and stop | CI runs both modes against mock devices on a Docker network without internet access |

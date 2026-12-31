@@ -26,6 +26,13 @@ jobs:
         run: |
           shellcheck airconnect/entrypoint.sh airconnect/build/*.sh airconnect/tests/*.sh
           python3 -m compileall -q airconnect/tests
+          python3 -S airconnect/tests/test_manifest.py
+          fixture="$RUNNER_TEMP/fixture"
+          mkdir -p "$fixture/example"
+          echo first > "$fixture/example/LICENSE"
+          echo second > "$fixture/example/COPYING.txt"
+          sh airconnect/build/licenses.sh "$fixture" "$RUNNER_TEMP/notices"
+          diff -r "$fixture" "$RUNNER_TEMP/notices"
           # Patches are text only and nothing in the directory is a binary.
           if git grep -I -L '' -- airconnect | grep .; then exit 1; fi
       - name: Build twice and compare
@@ -35,12 +42,13 @@ jobs:
           for number in 1 2; do
             docker build --no-cache -t "$BRIDGE" airconnect
             container=$(docker create "$BRIDGE")
-            mkdir "$RUNNER_TEMP/build$number"
-            docker cp "$container:/usr/local/bin/." "$RUNNER_TEMP/build$number"
+            docker export "$container" | python3 -S airconnect/tests/manifest.py > "$RUNNER_TEMP/rootfs$number"
+            docker image inspect "$BRIDGE" --format '{{json .Config}}' > "$RUNNER_TEMP/config$number"
             docker rm "$container"
           done
-          diff -r "$RUNNER_TEMP/build1" "$RUNNER_TEMP/build2"
-          (cd "$RUNNER_TEMP/build1" && sha256sum *) | tee -a "$GITHUB_STEP_SUMMARY"
+          diff -u "$RUNNER_TEMP/config1" "$RUNNER_TEMP/config2"
+          diff -u "$RUNNER_TEMP/rootfs1" "$RUNNER_TEMP/rootfs2"
+          (cd "$RUNNER_TEMP" && sha256sum config1 rootfs1) | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Check the image contents
         run: bash airconnect/tests/inventory.sh "$BRIDGE"
       - name: Check settings and the Compose project
