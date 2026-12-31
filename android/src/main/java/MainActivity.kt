@@ -286,6 +286,7 @@ private fun RadioScreen(gateway: Gateway, status: Status?, sending: Boolean, bus
     var failed by remember { mutableStateOf(false) }
     var refresh by remember { mutableIntStateOf(0) }
     var notice by remember { mutableStateOf("") }
+    var discovering by remember { mutableStateOf(false) }
 
     LaunchedEffect(gateway,refresh,owner,reachable) {
         stations = null
@@ -311,17 +312,21 @@ private fun RadioScreen(gateway: Gateway, status: Status?, sending: Boolean, bus
                 val result = withContext(Dispatchers.IO) {
                     runCatching { gateway.radio.send(status.speakerId,station) }
                 }
-                notice = if (result.isSuccess) "Gateway accepted · $label"
-                    else "Request failed or timed out. Check playback before retrying."
+                notice = result.exceptionOrNull()?.let { playbackFailure(it) } ?: "Gateway accepted · $label"
             } finally { busy(false) }
         }
     }
+
+    if (discovering) DiscoveryDialog(gateway.radio, reachable, online && !sending,
+        close = { discovering = false },
+        play = { station -> discovering = false; send(station) })
 
     androidx.compose.foundation.lazy.LazyColumn(Modifier.fillMaxSize(),
         verticalArrangement=Arrangement.spacedBy(12.dp),contentPadding=PaddingValues(vertical=12.dp)) {
         item {
             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
                 Text("Radio",Modifier.weight(1f),fontSize=32.sp,fontWeight=FontWeight.Bold,color=Color.White)
+                FilledTonalButton({ discovering = true },enabled=reachable && !sending) { Text("Find a station") }
                 TextButton({ refresh++ },enabled=reachable && !sending) { Text("Refresh") }
             }
         }

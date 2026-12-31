@@ -41,7 +41,8 @@ class Gateway private constructor(val host: String, val port: Int) {
                 c.setRequestProperty("Content-Type","application/json")
                 c.outputStream.use { it.write(bytes) }
             }
-            check(c.responseCode == 200)
+            val code = c.responseCode
+            if (code != 200) throw GatewayError(code)
             return c.inputStream.use { stream ->
                 val out = ByteArrayOutputStream()
                 val block = ByteArray(8192)

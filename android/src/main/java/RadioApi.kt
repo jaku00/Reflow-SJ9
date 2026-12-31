@@ -7,6 +7,14 @@ import org.json.JSONObject
 class Favorite(val name: String, internal val stream: String)
 
 class RadioApi(private val exchange: (String, String?) -> String) {
+    fun discover(query: SearchQuery): List<StationResult> {
+        require(query.problem == null)
+        val body = JSONObject().put("name", query.name).put("country", query.country)
+        val rows = JSONArray(exchange(query.provider.path, body.toString()))
+        require(rows.length() <= 20)
+        return List(rows.length()) { StationResult.parse(rows.getJSONObject(it), query.provider) }
+    }
+
     fun favorites(): List<Favorite> {
         val rows = JSONArray(exchange("favorites", null))
         require(rows.length() <= 100)
