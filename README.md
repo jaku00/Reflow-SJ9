@@ -31,7 +31,7 @@ Original license is retained. The source archive identifier was recorded, not in
 - Controls one LG Music Flow speaker via the original protocol.
 - Web UI supports playback, stop, volume, mute, inputs, sound controls and shared station favorites.
 - Direct mode sends the station URL to the SJ9. Relay mode fetches live MP3, AAC or AAC+ on the gateway and sends a temporary local HTTP URL to the SJ9.
-- No AirConnect, AirPlay subprocess, Home Assistant gateway integration, MQTT, Spotify service integration, CLI or extra PyPI dependencies. The speaker's pre-existing Spotify input remains a protocol label, not a new integration.
+- The gateway image contains no AirConnect, AirPlay subprocess, Home Assistant gateway integration, MQTT, Spotify service integration, CLI or extra PyPI dependencies. The speaker's pre-existing Spotify input remains a protocol label, not a new integration.
 - Existing HA Music Assistant LG MusicFlow (Legacy) is untouched; concurrent controller compatibility needs testing.
 
 ## Prebuilt live gateway with audio relay
@@ -181,7 +181,7 @@ Get the actual speaker ID from GET /api/speakers; URL-encode it for routing. For
 - The default Python base is digest-pinned. GitHub Actions scans both Docker images with Trivy before publication and blocks critical findings with available fixes. Review remaining findings and refresh the digest for security updates.
 - GitHub Actions runs isolated Docker tests before publication. A temporary PC relay demonstrated audible live weather radio playback on an SJ9. The DSM MP3 relay was also confirmed audible. SJ9 AAC and AAC+ decoding remains unverified.
 - Real LG SJ9 direct URL playback, input switching, wake behavior, and Music Assistant coexistence remain unverified. User interface JS was syntax-checked, not visually/browser tested. This is a prototype for controlled local testing, not a certified production image.
-- Future AirPlay container is not included or enabled; refer to ROADMAP.md and SECURITY.md.
+- An [optional AirPlay bridge](airconnect/README.md) can be built and started as a separate container. It is off by default, is not published as an image and has not been tested on real devices. The gateway neither needs nor controls it.
 
 ## Development
 

@@ -1,0 +1,59 @@
+diff --git a/dmap_parser.c b/dmap_parser.c
+index d0780ed..14e1b05 100644
+--- a/dmap_parser.c
++++ b/dmap_parser.c
+@@ -382,7 +382,10 @@ static int64_t dmap_read_i64(const char *buf) {
+ 	return (int64_t)dmap_read_u64(buf);
+ }
+ 
+-static int dmap_parse_internal(const dmap_settings *settings, const char *buf, size_t len, const dmap_field *parent) {
++/* Containers nest a few levels in practice; the depth is attacker controlled. */
++#define DMAP_MAX_DEPTH 8
++
++static int dmap_parse_internal(const dmap_settings *settings, const char *buf, size_t len, const dmap_field *parent, int depth) {
+ 	const dmap_field *field;
+ 	DMAP_TYPE field_type;
+ 	size_t field_len;
+@@ -391,7 +394,7 @@ static int dmap_parse_internal(const dmap_settings *settings, const char *buf, s
+ 	const char *end = buf + len;
+ 	char code[5] = {0};
+ 
+-	if (!settings || !buf)
++	if (!settings || !buf || depth > DMAP_MAX_DEPTH)
+ 		return -1;
+ 
+ 	while (end - p >= 8) {
+@@ -402,7 +405,7 @@ static int dmap_parse_internal(const dmap_settings *settings, const char *buf, s
+ 		field_len = dmap_read_u32(p);
+ 		p += 4;
+ 
+-		if (p + field_len > end)
++		if (field_len > (size_t)(end - p))
+ 			return -1;
+ 
+ 		if (field) {
+@@ -506,7 +509,7 @@ static int dmap_parse_internal(const dmap_settings *settings, const char *buf, s
+ 				break;
+ 			case DMAP_DATE:
+ 				/* Seconds since epoch */
+-				if (settings->on_date)
++				if (settings->on_date && field_len >= 4)
+ 					settings->on_date(settings->ctx, code, field_name, dmap_read_u32(p));
+ 				break;
+ 			case DMAP_VERS:
+@@ -519,7 +522,7 @@ static int dmap_parse_internal(const dmap_settings *settings, const char *buf, s
+ 			case DMAP_DICT:
+ 				if (settings->on_dict_start)
+ 					settings->on_dict_start(settings->ctx, code, field_name);
+-				if (dmap_parse_internal(settings, p, field_len, field) != 0)
++				if (dmap_parse_internal(settings, p, field_len, field, depth + 1) != 0)
+ 					return -1;
+ 				if (settings->on_dict_end)
+ 					settings->on_dict_end(settings->ctx, code, field_name);
+@@ -541,5 +544,5 @@ static int dmap_parse_internal(const dmap_settings *settings, const char *buf, s
+ }
+ 
+ int dmap_parse(const dmap_settings *settings, const char *buf, size_t len) {
+-	return dmap_parse_internal(settings, buf, len, NULL);
++	return dmap_parse_internal(settings, buf, len, NULL, 0);
+ }

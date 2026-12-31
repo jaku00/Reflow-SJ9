@@ -1,0 +1,98 @@
+name: AirPlay bridge
+on:
+  pull_request:
+    paths:
+      - 'airconnect/**'
+      - 'tools/scan_images.sh'
+      - 'tools/scan_summary.py'
+      - '.github/workflows/airconnect.yml'
+  workflow_dispatch:
+
+# Verification only. The bridge image is never published, users build it themselves.
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      BRIDGE: reflow-airconnect:local
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Check scripts
+        run: |
+          shellcheck airconnect/entrypoint.sh airconnect/build/*.sh airconnect/tests/*.sh
+          python3 -m compileall -q airconnect/tests
+          python3 -S airconnect/tests/test_manifest.py
+          fixture="$RUNNER_TEMP/fixture"
+          mkdir -p "$fixture/example"
+          echo first > "$fixture/example/LICENSE"
+          echo second > "$fixture/example/COPYING.txt"
+          sh airconnect/build/licenses.sh "$fixture" "$RUNNER_TEMP/notices"
+          diff -r "$fixture" "$RUNNER_TEMP/notices"
+          # Patches are text only and nothing in the directory is a binary.
+          if git grep -I -L '' -- airconnect | grep .; then exit 1; fi
+      - name: Build twice and compare
+        id: build
+        if: ${{ !cancelled() }}
+        run: |
+          for number in 1 2; do
+            docker build --no-cache -t "$BRIDGE" airconnect
+            container=$(docker create "$BRIDGE")
+            docker export "$container" | python3 -S airconnect/tests/manifest.py > "$RUNNER_TEMP/rootfs$number"
+            docker image inspect "$BRIDGE" --format '{{json .Config}}' > "$RUNNER_TEMP/config$number"
+            docker rm "$container"
+          done
+          diff -u "$RUNNER_TEMP/config1" "$RUNNER_TEMP/config2"
+          diff -u "$RUNNER_TEMP/rootfs1" "$RUNNER_TEMP/rootfs2"
+          (cd "$RUNNER_TEMP" && sha256sum config1 rootfs1) | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Check the image contents
+        run: bash airconnect/tests/inventory.sh "$BRIDGE"
+      - name: Check settings and the Compose project
+        run: bash airconnect/tests/settings.sh "$BRIDGE"
+      - name: Scan the image
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: bash tools/scan_images.sh "airconnect=$BRIDGE"
+      - name: Test on an isolated network, DLNA
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: bash airconnect/tests/network.sh "$BRIDGE" dlna
+      - name: Test on an isolated network, Cast
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: bash airconnect/tests/network.sh "$BRIDGE" cast
+
+  sanitize:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      BRIDGE_MEMORY: 1g
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Build with sanitizers
+        id: build
+        run: docker build -t reflow-airconnect:sanitize -f airconnect/tests/Dockerfile.sanitize airconnect
+      - name: Hostile input, DLNA
+        run: bash airconnect/tests/network.sh reflow-airconnect:sanitize dlna
+      - name: Hostile input, Cast
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: bash airconnect/tests/network.sh reflow-airconnect:sanitize cast
+
+  gateway:
+    # The radio gateway has to work without the bridge being built, installed or running.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Test the gateway image with the bridge removed
+        run: |
+          rm -r airconnect
+          VERSION=$(python3 -S -c 'from musicflow import __version__; print(__version__)')
+          export VERSION IMAGE=ghcr.io/jaku00/reflow-sj9
+          bash tools/verify_images.sh
+          if docker ps --all --format '{{.Names}} {{.Image}}' | grep -i airconnect; then exit 1; fi

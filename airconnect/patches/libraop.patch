@@ -1,0 +1,1205 @@
+diff --git a/src/alac.c b/src/alac.c
+index 482713b..377309e 100644
+--- a/src/alac.c
++++ b/src/alac.c
+@@ -58,76 +58,43 @@ static const int host_bigendian = 1;
+ struct {signed int x:24;} se_struct_24;
+ #define SignExtend24(val) (se_struct_24.x = val)
+ 
+-void allocate_buffers(alac_file *alac)
++bool allocate_buffers(alac_file *alac)
+ {
+-    alac->predicterror_buffer_a = malloc(alac->setinfo_max_samples_per_frame * 4);
+-    alac->predicterror_buffer_b = malloc(alac->setinfo_max_samples_per_frame * 4);
++    size_t samples = alac->setinfo_max_samples_per_frame;
+ 
+-    alac->outputsamples_buffer_a = malloc(alac->setinfo_max_samples_per_frame * 4);
+-    alac->outputsamples_buffer_b = malloc(alac->setinfo_max_samples_per_frame * 4);
++    alac->predicterror_buffer_a = calloc(samples, 4);
++    alac->predicterror_buffer_b = calloc(samples, 4);
+ 
+-    alac->uncompressed_bytes_buffer_a = malloc(alac->setinfo_max_samples_per_frame * 4);
+-    alac->uncompressed_bytes_buffer_b = malloc(alac->setinfo_max_samples_per_frame * 4);
+-}
++    alac->outputsamples_buffer_a = calloc(samples, 4);
++    alac->outputsamples_buffer_b = calloc(samples, 4);
+ 
+-void alac_set_info(alac_file *alac, char *inputbuffer)
+-{
+-  char *ptr = inputbuffer;
+-  ptr += 4; /* size */
+-  ptr += 4; /* frma */
+-  ptr += 4; /* alac */
+-  ptr += 4; /* size */
+-  ptr += 4; /* alac */
+-
+-  ptr += 4; /* 0 ? */
+-
+-  alac->setinfo_max_samples_per_frame = *(uint32_t*)ptr; /* buffer size / 2 ? */
+-  if (!host_bigendian)
+-      _Swap32(alac->setinfo_max_samples_per_frame);
+-  ptr += 4;
+-  alac->setinfo_7a = *(uint8_t*)ptr;
+-  ptr += 1;
+-  alac->setinfo_sample_size = *(uint8_t*)ptr;
+-  ptr += 1;
+-  alac->setinfo_rice_historymult = *(uint8_t*)ptr;
+-  ptr += 1;
+-  alac->setinfo_rice_initialhistory = *(uint8_t*)ptr;
+-  ptr += 1;
+-  alac->setinfo_rice_kmodifier = *(uint8_t*)ptr;
+-  ptr += 1;
+-  alac->setinfo_7f = *(uint8_t*)ptr;
+-  ptr += 1;
+-  alac->setinfo_80 = *(uint16_t*)ptr;
+-  if (!host_bigendian)
+-      _Swap16(alac->setinfo_80);
+-  ptr += 2;
+-  alac->setinfo_82 = *(uint32_t*)ptr;
+-  if (!host_bigendian)
+-      _Swap32(alac->setinfo_82);
+-  ptr += 4;
+-  alac->setinfo_86 = *(uint32_t*)ptr;
+-  if (!host_bigendian)
+-      _Swap32(alac->setinfo_86);
+-  ptr += 4;
+-  alac->setinfo_8a_rate = *(uint32_t*)ptr;
+-  if (!host_bigendian)
+-      _Swap32(alac->setinfo_8a_rate);
+-
+-  allocate_buffers(alac);
++    alac->uncompressed_bytes_buffer_a = calloc(samples, 4);
++    alac->uncompressed_bytes_buffer_b = calloc(samples, 4);
+ 
++    return alac->predicterror_buffer_a && alac->predicterror_buffer_b &&
++           alac->outputsamples_buffer_a && alac->outputsamples_buffer_b &&
++           alac->uncompressed_bytes_buffer_a && alac->uncompressed_bytes_buffer_b;
+ }
+ 
+ /* stream reading */
+ 
++/* Bytes outside of the packet read as zero. Positions may run past the end while
++ * a malformed packet is parsed, decode_frame() rejects the result in that case. */
++static uint32_t peek_byte(const alac_file *alac, int offset)
++{
++    int pos = alac->input_pos + offset;
++    return pos >= 0 && pos < alac->input_size ? alac->input_buffer[pos] : 0;
++}
++
+ /* supports reading 1 to 16 bits, in big endian format */
+ static uint32_t readbits_16(alac_file *alac, int bits)
+ {
+     uint32_t result;
+     int new_accumulator;
+ 
+-    result = (alac->input_buffer[0] << 16) |
+-             (alac->input_buffer[1] << 8) |
+-             (alac->input_buffer[2]);
++    result = (peek_byte(alac, 0) << 16) |
++             (peek_byte(alac, 1) << 8) |
++             (peek_byte(alac, 2));
+ 
+     /* shift left by the number of bits we've already read,
+      * so that the top 'n' bits of the 24 bits we read will
+@@ -143,7 +110,7 @@ static uint32_t readbits_16(alac_file *alac, int bits)
+     new_accumulator = (alac->input_buffer_bitaccumulator + bits);
+ 
+     /* increase the buffer pointer if we've read over n bytes. */
+-    alac->input_buffer += (new_accumulator >> 3);
++    alac->input_pos += (new_accumulator >> 3);
+ 
+     /* and the remainder goes back into the bit accumulator */
+     alac->input_buffer_bitaccumulator = (new_accumulator & 7);
+@@ -154,7 +121,7 @@ static uint32_t readbits_16(alac_file *alac, int bits)
+ /* supports reading 1 to 32 bits, in big endian format */
+ static uint32_t readbits(alac_file *alac, int bits)
+ {
+-    int32_t result = 0;
++    uint32_t result = 0;
+ 
+     if (bits > 16)
+     {
+@@ -173,7 +140,7 @@ static int readbit(alac_file *alac)
+     int result;
+     int new_accumulator;
+ 
+-    result = alac->input_buffer[0];
++    result = peek_byte(alac, 0);
+ 
+     result = result << alac->input_buffer_bitaccumulator;
+ 
+@@ -181,7 +148,7 @@ static int readbit(alac_file *alac)
+ 
+     new_accumulator = (alac->input_buffer_bitaccumulator + 1);
+ 
+-    alac->input_buffer += (new_accumulator / 8);
++    alac->input_pos += (new_accumulator / 8);
+ 
+     alac->input_buffer_bitaccumulator = (new_accumulator % 8);
+ 
+@@ -192,7 +159,7 @@ static void unreadbits(alac_file *alac, int bits)
+ {
+     int new_accumulator = (alac->input_buffer_bitaccumulator - bits);
+ 
+-    alac->input_buffer += (new_accumulator >> 3);
++    alac->input_pos += (new_accumulator >> 3);
+ 
+     alac->input_buffer_bitaccumulator = (new_accumulator & 7);
+     if (alac->input_buffer_bitaccumulator < 0)
+@@ -226,7 +193,7 @@ static int count_leading_zeros(int32_t input)
+  */
+ static int count_leading_zeros(int input)
+ {
+-    return __builtin_clz(input);
++    return input ? __builtin_clz(input) : 32;
+ }
+ #elif (defined(_MSC_VER) || defined (__BORLANDC__)) && defined(_M_IX86)
+ static int count_leading_zeros(int input)
+@@ -360,6 +327,10 @@ static void entropy_rice_decode(alac_file* alac,
+         if (k < 0) k += rice_kmodifier;
+         else k = rice_kmodifier;
+ 
++        // a corrupted history must not lead to an invalid shift
++        if (k < 1) k = 1;
++        else if (k > 16) k = 16;
++
+         // note: don't use rice_kmodifier_mask here (set mask to 0xFFFFFFFF)
+         decodedValue = entropy_decode_value(alac, readSampleSize, k, 0xFFFFFFFF);
+ 
+@@ -387,10 +358,16 @@ static void entropy_rice_decode(alac_file* alac,
+             signModifier = 1;
+ 
+             k = count_leading_zeros(history) + ((history + 16) / 64) - 24;
++            if (k < 1) k = 1;
++            else if (k > 16) k = 16;
+ 
+ 			// note: blockSize is always 16bit
+             blockSize = entropy_decode_value(alac, 16, k, rice_kmodifier_mask);
+ 
++            // a run of zeros cannot be longer than what is left of the frame
++            if (blockSize > outputSize - outputCount - 1)
++                blockSize = outputSize - outputCount - 1;
++
+             // got blockSize 0s
+             if (blockSize > 0)
+             {
+@@ -454,7 +431,7 @@ static void predictor_decompress_fir_adapt(int32_t *error_buffer,
+     if (predictor_coef_num > 0)
+     {
+         int i;
+-        for (i = 0; i < predictor_coef_num; i++)
++        for (i = 0; i < predictor_coef_num && i + 1 < output_size; i++)
+         {
+             int32_t val;
+ 
+@@ -502,7 +479,7 @@ static void predictor_decompress_fir_adapt(int32_t *error_buffer,
+                        predictor_coef_table[j];
+             }
+ 
+-            outval = (1 << (predictor_quantitization-1)) + sum;
++            outval = (predictor_quantitization ? 1 << (predictor_quantitization-1) : 0) + sum;
+             outval = outval >> predictor_quantitization;
+             outval = outval + buffer_out[0] + error_val;
+             outval = SIGN_EXTENDED32(outval, readsamplesize);
+@@ -690,8 +667,8 @@ static void deinterlace_24(int32_t *buffer_a, int32_t *buffer_b,
+ 
+ }
+ 
+-void decode_frame(alac_file *alac,
+-                  unsigned char *inbuffer,
++bool decode_frame(alac_file *alac,
++                  const unsigned char *inbuffer, int inputsize,
+                   void *outbuffer, int *outputsize)
+ {
+     int channels;
+@@ -699,6 +676,8 @@ void decode_frame(alac_file *alac,
+ 
+     /* setup the stream */
+     alac->input_buffer = inbuffer;
++    alac->input_pos = 0;
++    alac->input_size = inputsize;
+     alac->input_buffer_bitaccumulator = 0;
+ 
+     channels = readbits(alac, 3);
+@@ -734,9 +713,16 @@ void decode_frame(alac_file *alac,
+             /* now read the number of samples,
+              * as a 32bit integer */
+             outputsamples = readbits(alac, 32);
++            /* every buffer is sized for the negotiated frame length */
++            if (outputsamples < 1 || (uint32_t) outputsamples > alac->setinfo_max_samples_per_frame)
++                return false;
+             *outputsize = outputsamples * alac->bytespersample;
+         }
+ 
++        /* 16 bits samples do not have uncompressed low bytes */
++        if (alac->setinfo_sample_size != 16 || uncompressed_bytes)
++            return false;
++
+         readsamplesize = alac->setinfo_sample_size - (uncompressed_bytes * 8);
+ 
+         if (!isnotcompressed)
+@@ -794,7 +780,7 @@ void decode_frame(alac_file *alac,
+             }
+             else
+             {
+-                _fprintf(stderr, "FIXME: unhandled predicition type: %i\n", prediction_type);
++                return false;
+                 /* i think the only other prediction type (or perhaps this is just a
+                  * boolean?) runs adaptive fir twice.. like:
+                  * predictor_decompress_fir_adapt(predictor_error, tempout, ...)
+@@ -849,6 +835,8 @@ void decode_frame(alac_file *alac,
+                 if (host_bigendian)
+                     _Swap16(sample);
+                 ((int16_t*)outbuffer)[i * alac->numchannels] = sample;
++                if (alac->numchannels == 2)
++                    ((int16_t*)outbuffer)[i * 2 + 1] = sample;
+             }
+             break;
+         }
+@@ -911,9 +899,16 @@ void decode_frame(alac_file *alac,
+             /* now read the number of samples,
+              * as a 32bit integer */
+             outputsamples = readbits(alac, 32);
++            /* every buffer is sized for the negotiated frame length */
++            if (outputsamples < 1 || (uint32_t) outputsamples > alac->setinfo_max_samples_per_frame)
++                return false;
+             *outputsize = outputsamples * alac->bytespersample;
+         }
+ 
++        /* 16 bits samples do not have uncompressed low bytes */
++        if (alac->setinfo_sample_size != 16 || uncompressed_bytes)
++            return false;
++
+         readsamplesize = alac->setinfo_sample_size - (uncompressed_bytes * 8) + 1;
+ 
+         if (!isnotcompressed)
+@@ -934,6 +929,8 @@ void decode_frame(alac_file *alac,
+ 
+             interlacing_shift = readbits(alac, 8);
+             interlacing_leftweight = readbits(alac, 8);
++            if (interlacing_shift > 31)
++                return false;
+ 
+             /******** channel 1 ***********/
+             prediction_type_a = readbits(alac, 4);
+@@ -994,7 +991,7 @@ void decode_frame(alac_file *alac,
+             }
+             else
+             { /* see mono case */
+-                _fprintf(stderr, "FIXME: unhandled predicition type: %i\n", prediction_type_a);
++                return false;
+             }
+ 
+             /* channel 2 */
+@@ -1019,7 +1016,7 @@ void decode_frame(alac_file *alac,
+             }
+             else
+             {
+-                _fprintf(stderr, "FIXME: unhandled predicition type: %i\n", prediction_type_b);
++                return false;
+             }
+         }
+         else
+@@ -1104,12 +1101,19 @@ void decode_frame(alac_file *alac,
+ 
+         break;
+     }
++    default:
++        return false;
+     }
++
++    /* reject packets that ended before the samples did */
++    return alac->input_pos < alac->input_size ||
++           (alac->input_pos == alac->input_size && !alac->input_buffer_bitaccumulator);
+ }
+ 
+ alac_file *create_alac(int samplesize, int numchannels)
+ {
+-	alac_file *newfile = malloc(sizeof(alac_file));
++	alac_file *newfile = calloc(1, sizeof(alac_file));
++	if (!newfile) return NULL;
+ 
+ 	newfile->samplesize = samplesize;
+ 	newfile->numchannels = numchannels;
+@@ -1120,6 +1124,8 @@ alac_file *create_alac(int samplesize, int numchannels)
+ 
+ void delete_alac(alac_file *alac)
+ {
++	if (!alac) return;
++
+ 	free(alac->predicterror_buffer_a);
+ 	free(alac->predicterror_buffer_b);
+ 
+diff --git a/src/alac.h b/src/alac.h
+index 382b428..0bc75e6 100644
+--- a/src/alac.h
++++ b/src/alac.h
+@@ -1,19 +1,23 @@
+ #ifndef __ALAC__DECOMP_H
+ #define __ALAC__DECOMP_H
+ 
++#include <stdbool.h>
++#include <stdint.h>
++
+ typedef struct alac_file alac_file;
+ 
+ alac_file *create_alac(int samplesize, int numchannels);
+ void delete_alac(alac_file *alac);
+-void decode_frame(alac_file *alac,
+-                  unsigned char *inbuffer,
++/* false when the packet is malformed, the output must then not be used */
++bool decode_frame(alac_file *alac,
++                  const unsigned char *inbuffer, int inputsize,
+                   void *outbuffer, int *outputsize);
+-void alac_set_info(alac_file *alac, char *inputbuffer);
+-void allocate_buffers(alac_file *alac);
++bool allocate_buffers(alac_file *alac);
+ 
+ struct alac_file
+ {
+-    unsigned char *input_buffer;
++    const unsigned char *input_buffer;
++    int input_pos, input_size; /* position never leads to a read past size */
+     int input_buffer_bitaccumulator; /* used so we can do arbitary
+                                         bit reads */
+ 
+diff --git a/src/raop_server.c b/src/raop_server.c
+index ce86d47..5d8a5b8 100644
+--- a/src/raop_server.c
++++ b/src/raop_server.c
+@@ -14,6 +14,7 @@
+ #include "mdnssvc.h"
+ #include "mdnssd.h"
+ #include "cross_util.h"
++#include "cross_thread.h"
+ #include "raop_server.h"
+ #include "raop_streamer.h"
+ #include "dmap_parser.h"
+@@ -21,6 +22,10 @@
+ #include "cross_net.h"
+ #include "cross_log.h"
+ 
++#include <ctype.h>
++#include <math.h>
++#include "bridge_policy.h"
++
+ #define REMOTE_CTRL_TIMEOUT_MS	2000
+ #define RTSP_IDLE_TIMEOUT_MS	30000
+ 
+@@ -54,7 +59,7 @@ typedef struct raopsr_s {
+ 	int sequence;
+ 	struct {
+ 		char				DACPid[32], id[32];
+-		struct in_addr		host;
++		struct in_addr		host, peer;
+ 		uint16_t				port;
+ 		struct mdnssd_handle_s *handle;
+ 	} active_remote;
+@@ -76,6 +81,8 @@ static int  	base64_pad(char *src, char **padded);
+ static void 	event_cb(void *owner, raopst_event_t event);
+ static void 	http_cb(void *owner, struct key_data_s *headers, struct key_data_s *response);
+ static void* 	search_remote(void *args);
++static void 	start_search(raopsr_t *ctx, const char *dacp_id, const char *remote_id);
++static void 	stop_search(raopsr_t *ctx);
+ 
+ extern char private_key[];
+ 
+@@ -98,7 +105,7 @@ struct raopsr_s *raopsr_create(struct in_addr host, struct mdnsd *svr, char *nam
+ 	} port = { 0 };
+ 
+ 	char *txt[] = { NULL, "tp=UDP", "sm=false", "sv=false", "ek=1",
+-					"et=0,1", "md=0,1,2", "cn=0,1", "ch=2",
++					"et=0,1", "md=0,2", "cn=0,1", "ch=2",
+ 					"ss=16", "sr=44100", "vn=3", "txtvers=1",
+ 					NULL };
+ 
+@@ -132,7 +139,9 @@ struct raopsr_s *raopsr_create(struct in_addr host, struct mdnsd *svr, char *nam
+ 	// then listen for RTSP incoming connections
+ 	if (ctx->sock < 0 || listen(ctx->sock, 4)) {
+ 		LOG_ERROR("Cannot bind or listen RTSP listener: %s", strerror(errno));
+-		closesocket(ctx->sock);
++		if (ctx->sock >= 0) closesocket(ctx->sock);
++		free(ctx->latencies);
++		free(ctx->streamer.codec);
+ 		free(ctx);
+ 		return NULL;
+ 	}
+@@ -166,7 +175,7 @@ struct raopsr_s *raopsr_create(struct in_addr host, struct mdnsd *svr, char *nam
+ /*----------------------------------------------------------------------------*/
+ void raopsr_update(struct raopsr_s *ctx, char *name, char *model) {
+ 	char *txt[] = { NULL, "tp=UDP", "sm=false", "sv=false", "ek=1",
+-					"et=0,1", "md=0,1,2", "cn=0,1", "ch=2",
++					"et=0,1", "md=0,2", "cn=0,1", "ch=2",
+ 					"ss=16", "sr=44100", "vn=3", "txtvers=1",
+ 					NULL };
+ 
+@@ -206,11 +215,7 @@ void raopsr_delete(struct raopsr_s *ctx) {
+ #endif
+ 	closesocket(ctx->sock);
+ 
+-	// terminate search, but do not reclaim memory of pthread if never launched
+-	if (ctx->active_remote.handle) {
+-		mdnssd_close(ctx->active_remote.handle);
+-		pthread_join(ctx->search_thread, NULL);
+-	}
++	stop_search(ctx);
+ 
+ 	NFREE(ctx->streamer.codec);
+ 	NFREE(ctx->rtsp.aeskey);
+@@ -331,67 +336,77 @@ void raopsr_metadata_copy(raopsr_metadata_t* dst, raopsr_metadata_t* src) {
+ 	if (src->artwork) dst->artwork = strdup(src->artwork);
+ }
+ 
++/*----------------------------------------------------------------------------*/
++static int accept_sender(int listener, struct in_addr *from) {
++	struct sockaddr_in peer = { 0 };
++	socklen_t addrlen = sizeof(peer);
++	int sock = accept(listener, (struct sockaddr*) &peer, &addrlen);
++
++	if (sock == -1) return -1;
++
++	if (!bridge_sender_allowed(peer.sin_addr)) {
++		LOG_WARN("RTSP connection refused: sender is not allowed", NULL);
++		closesocket(sock);
++		return -1;
++	}
++
++	*from = peer.sin_addr;
++	return sock;
++}
++
+ /*----------------------------------------------------------------------------*/
+ static void *rtsp_thread(void *arg) {
+ 	raopsr_t *ctx = (raopsr_t*) arg;
+-	int  sock = -1;
+-	uint32_t last_rx;
++	int sock = -1, pending = -1;
++	struct in_addr pending_peer = { 0 };
++	uint32_t last_rx = 0;
++
++	// a connection can vanish between select() and accept()
++	set_nonblock(ctx->sock);
+ 
+ 	while (ctx->running) {
+ 		fd_set rfds;
+ 		struct timeval timeout = {0, 100*1000};
+-		int n, nfds;
+-		bool res = false;
+-
+-		if (sock == -1) {
+-			struct sockaddr_in peer;
+-			socklen_t addrlen = sizeof(struct sockaddr_in);
+-			struct timeval timeout = { 0, 100 * 1000 };
+-
+-			FD_ZERO(&rfds);
+-			FD_SET(ctx->sock, &rfds);
+-
+-			if (select(ctx->sock + 1, &rfds, NULL, NULL, &timeout) > 0) {
+-				sock = accept(ctx->sock, (struct sockaddr*)&peer, &addrlen);
+-				if (sock != -1) ctx->peer.s_addr = peer.sin_addr.s_addr;
+-			}
+ 
+-			if (sock != -1 && ctx->running) {
+-				last_rx = gettime_ms();
+-				LOG_INFO("got RTSP connection %u", sock);
+-			} else continue;
++		if (sock == -1 && pending != -1) {
++			set_block(pending);
++			sock = pending;
++			ctx->peer = pending_peer;
++			pending = -1;
++			last_rx = gettime_ms();
++			LOG_INFO("got RTSP connection %u", sock);
+ 		}
+ 
+ 		FD_ZERO(&rfds);
+-		FD_SET(sock, &rfds);
++		if (sock != -1) FD_SET(sock, &rfds);
++		// one allowed connection may wait, refused ones never displace a session
++		if (pending == -1) FD_SET(ctx->sock, &rfds);
++
++		int n = select(max(sock, ctx->sock) + 1, &rfds, NULL, NULL, &timeout);
+ 
+-		// listening socket might disapear w/o TEARDOWN sent
+-		FD_SET(ctx->sock, &rfds);
+-		nfds = (sock > ctx->sock ? sock : ctx->sock) + 1;
+-		n = select(nfds, &rfds, NULL, NULL, &timeout);
+-		
+ 		if (n < 0) {
+-			closesocket(sock);
+-			LOG_INFO("RTSP close %u", sock);
++			if (sock != -1) closesocket(sock);
+ 			sock = -1;
++			crossthreads_sleep(100);
+ 			continue;
+ 		}
+ 
+-		if (!n) continue;
++		if (n && pending == -1 && FD_ISSET(ctx->sock, &rfds)) pending = accept_sender(ctx->sock, &pending_peer);
++		if (sock == -1) continue;
+ 
+-		if (FD_ISSET(ctx->sock, &rfds) && gettime_ms() - last_rx > RTSP_IDLE_TIMEOUT_MS) {
+-			LOG_WARN("RTSP %u idle for %us with a connection pending, displacing it", sock, (unsigned)((gettime_ms() - last_rx) / 1000));
++		// listening socket might disapear w/o TEARDOWN sent
++		if (pending != -1 && gettime_ms() - last_rx > RTSP_IDLE_TIMEOUT_MS) {
++			LOG_WARN("RTSP %u idle with a connection pending, displacing it", sock);
+ 			closesocket(sock);
+ 			sock = -1;
+ 			continue;
+ 		}
+ 
+-		if (!FD_ISSET(sock, &rfds)) continue;
+-		
++		if (!n || !FD_ISSET(sock, &rfds)) continue;
++
+ 		last_rx = gettime_ms();
+-		res = handle_rtsp(ctx, sock);
+ 
+-		if (!res) {
++		if (!handle_rtsp(ctx, sock)) {
+ 			closesocket(sock);
+ 			LOG_INFO("RTSP close %u", sock);
+ 			sock = -1;
+@@ -399,11 +414,31 @@ static void *rtsp_thread(void *arg) {
+ 	}
+ 
+ 	if (sock != -1) closesocket(sock);
++	if (pending != -1) closesocket(pending);
+ 
+ 	return NULL;
+ }
+ 
+ 
++/*----------------------------------------------------------------------------*/
++// decode "<name>:<base64>\r\n" of a SDP body, NULL if absent or malformed
++static unsigned char *sdp_base64(char *field, int *len) {
++	char *value = strextract(field, ":", "\r\n"), *padded = NULL;
++	unsigned char *data = NULL;
++
++	*len = -1;
++	if (!value) return NULL;
++
++	base64_pad(value, &padded);
++	data = calloc(1, strlen(padded) + 4);
++	*len = base64_decode(padded, data);
++	free(value);
++	free(padded);
++
++	if (*len <= 0) NFREE(data);
++	return data;
++}
++
+ /*----------------------------------------------------------------------------*/
+ static bool handle_rtsp(raopsr_t* ctx, int sock)
+ {
+@@ -441,12 +476,13 @@ static bool handle_rtsp(raopsr_t* ctx, int sock)
+ 		memset(p, 0, 32 - (p - data));
+ 		int n;
+ 		p = rsa_apply((unsigned char*) data, 32, &n, RSA_MODE_AUTH);
+-		n = base64_encode(p, n, &data_b64);
+ 
+-		// remove padding as well (seems to be optional now)
+-		for (n = strlen(data_b64) - 1; n > 0 && data_b64[n] == '='; data_b64[n--] = '\0');
++		if (p && n > 0 && base64_encode(p, n, &data_b64) > 0) {
++			// remove padding as well (seems to be optional now)
++			for (n = strlen(data_b64) - 1; n > 0 && data_b64[n] == '='; data_b64[n--] = '\0');
+ 
+-		kd_add(resp, "Apple-Response", data_b64);
++			kd_add(resp, "Apple-Response", data_b64);
++		}
+ 
+ 		NFREE(p);
+ 		NFREE(buf_pad);
+@@ -456,68 +492,70 @@ static bool handle_rtsp(raopsr_t* ctx, int sock)
+ 	if (!strcmp(method, "OPTIONS")) {
+ 		kd_add(resp, "Public", "ANNOUNCE, SETUP, RECORD, PAUSE, FLUSH, TEARDOWN, OPTIONS, GET_PARAMETER, SET_PARAMETER");
+ 	} else if (!strcmp(method, "ANNOUNCE") && body) {
+-		char *padded, *p;
++		char *p, *field_key = strcasestr(body, "rsaaeskey"), *field_iv = strcasestr(body, "aesiv");
++		bool valid = !field_key == !field_iv;
++
++		// a new session replaces whatever the previous one left behind
++		raopst_end(ctx->ht);
++		ctx->ht = NULL;
++		stop_search(ctx);
+ 
+ 		NFREE(ctx->rtsp.aeskey);
+ 		NFREE(ctx->rtsp.aesiv);
+ 		NFREE(ctx->rtsp.fmtp);
+ 
+-		if ((p = strcasestr(body, "rsaaeskey")) != NULL) {
+-			unsigned char *aeskey;
+-			int len, outlen;
++		// key and vector are both used as 16 bytes, so accept nothing else
++		if (valid && field_key) {
++			int len;
++			unsigned char *data = sdp_base64(field_key, &len);
+ 
+-			p = strextract(p, ":", "\r\n");
+-			base64_pad(p, &padded);
+-			aeskey = malloc(strlen(padded));
+-			len = base64_decode(padded, aeskey);
+-			ctx->rtsp.aeskey = rsa_apply(aeskey, len, &outlen, RSA_MODE_KEY);
++			if (data) ctx->rtsp.aeskey = rsa_apply(data, len, &len, RSA_MODE_KEY);
++			valid = data && ctx->rtsp.aeskey && len == 16;
++			free(data);
+ 
+-			NFREE(p);
+-			NFREE(aeskey);
+-			NFREE(padded);
++			ctx->rtsp.aesiv = (char*) sdp_base64(field_iv, &len);
++			valid = valid && ctx->rtsp.aesiv && len == 16;
+ 		}
+ 
+-		if ((p = strcasestr(body, "aesiv")) != NULL) {
+-			p = strextract(p, ":", "\r\n");
+-			base64_pad(p, &padded);
+-			ctx->rtsp.aesiv = malloc(strlen(padded));
+-			base64_decode(padded, ctx->rtsp.aesiv);
++		if ((p = strcasestr(body, "fmtp")) != NULL) ctx->rtsp.fmtp = strextract(p, ":", "\r\n");
+ 
+-			NFREE(p);
+-			NFREE(padded);
+-		}
+-
+-		if ((p = strcasestr(body, "fmtp")) != NULL) {
+-			p = strextract(p, ":", "\r\n");
+-			ctx->rtsp.fmtp = strdup(p);
+-			NFREE(p);
++		if (valid && ctx->rtsp.fmtp) {
++			// on announce, search remote
++			start_search(ctx, kd_lookup(headers, "DACP-ID"), kd_lookup(headers, "Active-Remote"));
++		} else {
++			LOG_ERROR("[%p]: invalid ANNOUNCE", ctx);
++			NFREE(ctx->rtsp.aeskey);
++			NFREE(ctx->rtsp.aesiv);
++			NFREE(ctx->rtsp.fmtp);
++			response = "RTSP/1.0 400 Bad Request";
+ 		}
+ 
+-		// on announce, search remote
+-		if ((buf = kd_lookup(headers, "DACP-ID")) != NULL) strlcpy_x(ctx->active_remote.DACPid, buf, sizeof(ctx->active_remote.DACPid));
+-		if ((buf = kd_lookup(headers, "Active-Remote")) != NULL)  strlcpy_x(ctx->active_remote.id, buf, sizeof(ctx->active_remote.id));
+-
+-		ctx->active_remote.handle = mdnssd_init(false, ctx->host, true);
+-		pthread_create(&ctx->search_thread, NULL, &search_remote, ctx);
+-
+-	} else if (!strcmp(method, "SETUP") && ((buf = kd_lookup(headers, "Transport")) != NULL)) {
++	} else if (!strcmp(method, "SETUP") && ctx->rtsp.fmtp && ((buf = kd_lookup(headers, "Transport")) != NULL)) {
+ 		char *p;
+-		raopst_resp_t ht;
++		raopst_resp_t ht = { 0 };
+ 		short unsigned tport = 0, cport = 0;
+ 
+ 		if ((p = strcasestr(buf, "timing_port")) != NULL) sscanf(p, "%*[^=]=%hu", &tport);
+ 		if ((p = strcasestr(buf, "control_port")) != NULL) sscanf(p, "%*[^=]=%hu", &cport);
+ 
+-		ht = raopst_init(ctx->host, ctx->peer, ctx->streamer.codec, ctx->streamer.metadata, ctx->drift, true, ctx->latencies,
+-							ctx->rtsp.aeskey, ctx->rtsp.aesiv, ctx->rtsp.fmtp,
++		// a repeated SETUP must not leak the running streamer
++		raopst_end(ctx->ht);
++		ctx->ht = NULL;
++
++		if (cport && tport) {
++			char *fmtp = strdup(ctx->rtsp.fmtp);
++			ht = raopst_init(ctx->host, ctx->peer, ctx->streamer.codec, ctx->streamer.metadata, ctx->drift, true, ctx->latencies,
++							ctx->rtsp.aeskey, ctx->rtsp.aesiv, fmtp,
+ 							cport, tport, ctx, event_cb, http_cb, ctx->ports.base,
+ 							ctx->ports.range, ctx->http_length);
++			free(fmtp);
++		}
+ 
+ 		ctx->hport = ht.hport;
+ 		ctx->ht = ht.ctx;
+ 		ctx->flushedArtwork = true;
+ 
+-		if ((cport * tport * ht.cport * ht.tport * ht.aport * ht.hport) != 0 && ht.ctx) {
++		if (ht.ctx && ht.cport && ht.tport && ht.aport && ht.hport) {
+ 			char *transport;
+ 			(void) !asprintf(&transport, "RTP/AVP/UDP;unicast;mode=record;control_port=%u;timing_port=%u;server_port=%u", ht.cport, ht.tport, ht.aport);
+ 			LOG_DEBUG("[%p]: http=(%hu) audio=(%hu:%hu), timing=(%hu:%hu), control=(%hu:%hu)", ctx, ht.hport, 0, ht.aport, tport, ht.tport, cport, ht.cport);
+@@ -577,9 +615,7 @@ static bool handle_rtsp(raopsr_t* ctx, int sock)
+ 		ctx->hport = -1;
+ 
+ 		// need to make sure no search is on-going and reclaim pthread memory
+-		if (ctx->active_remote.handle) mdnssd_close(ctx->active_remote.handle);
+-		pthread_join(ctx->search_thread, NULL);
+-		memset(&ctx->active_remote, 0, sizeof(ctx->active_remote));
++		stop_search(ctx);
+ 
+ 		NFREE(ctx->rtsp.aeskey);
+ 		NFREE(ctx->rtsp.aesiv);
+@@ -591,11 +627,13 @@ static bool handle_rtsp(raopsr_t* ctx, int sock)
+ 		if (body && (p = strcasestr(body, "volume")) != NULL) {
+ 			double volume;
+ 
+-			sscanf(p, "%*[^:]:%lf", &volume);
+-			LOG_INFO("[%p]: SET PARAMETER volume %lf", ctx, volume);
+-			volume = (volume == -144.0) ? 0 : (1 + volume / 30);
+-			ctx->raop_cb(ctx->owner, RAOP_VOLUME, volume);
+-		} else if (((p = kd_lookup(headers, "Content-Type")) != NULL) && !strcasecmp(p, "application/x-dmap-tagged")) {
++			if (sscanf(p, "%*[^:]:%lf", &volume) == 1 && isfinite(volume)) {
++				LOG_INFO("[%p]: SET PARAMETER volume %lf", ctx, volume);
++				// 0 dB is full volume and -30 dB the lowest, -144 stands for mute
++				volume = volume <= -30.0 ? 0 : min(1.0, 1 + volume / 30);
++				ctx->raop_cb(ctx->owner, RAOP_VOLUME, volume);
++			}
++		} else if (body && ((p = kd_lookup(headers, "Content-Type")) != NULL) && !strcasecmp(p, "application/x-dmap-tagged")) {
+ 			dmap_settings settings = {
+ 				NULL, NULL, NULL, NULL,	NULL, NULL,	NULL, on_dmap_string, NULL,
+ 				NULL
+@@ -613,17 +651,8 @@ static bool handle_rtsp(raopsr_t* ctx, int sock)
+ 				LOG_INFO("[%p]: received metadata\n\tartist: %s\n\talbum:  %s\n\ttitle:  %s",
+ 					ctx, ctx->metadata.artist,ctx->metadata.album, ctx->metadata.title);
+ 			}
+-		} else if (body && ((p = kd_lookup(headers, "Content-Type")) != NULL) && strcasestr(p, "image/jpeg")) {
+-				static uint32_t count;
+-				char buffer[16];
+-				sprintf(buffer, "/%x.jpg", (ctx->metadata.title ? hash32(ctx->metadata.title) : 0) + count++);
+-				NFREE(ctx->metadata.artwork);
+-				ctx->metadata.artwork = http_pico_add_source(buffer, "image/jpeg", (uint8_t*) body, len, 120);
+-				LOG_INFO("[%p]: received JPEG image of %d bytes", ctx, len);
+-				ctx->flushedArtwork = false;
+-				ctx->raop_cb(ctx->owner, RAOP_ARTWORK, &ctx->metadata, body, len);
+-				raopst_metadata(ctx->ht, &ctx->metadata);
+ 		}
++		// artwork is accepted but dropped, there is no artwork HTTP server in this build
+ 	} else {
+ 		response = "RTSP/1.0 501 Not Implemented";
+     	LOG_ERROR("[%p]: unknown/unhandled method %s", ctx, method);
+@@ -680,7 +709,9 @@ bool search_remote_cb(mdnssd_service_t *slist, void *cookie, bool *stop) {
+ 
+ 	// see if we have found an active remote for our ID
+ 	for (s = slist; s; s = s->next) {
+-		if (strcasestr(s->name, ctx->active_remote.DACPid)) {
++		// volume and transport feedback only ever goes back to the device that is streaming
++		if (!s->expired && s->port && s->host.s_addr == ctx->active_remote.peer.s_addr &&
++			s->addr.s_addr == ctx->active_remote.peer.s_addr && strcasestr(s->name, ctx->active_remote.DACPid)) {
+ 			ctx->active_remote.host = s->addr;
+ 			ctx->active_remote.port = s->port;
+ 			LOG_INFO("[%p]: found ActiveRemote for %s at %s:%u", ctx, ctx->active_remote.DACPid,
+@@ -702,6 +733,39 @@ static void* search_remote(void *args) {
+ 	return NULL;
+ }
+ 
++/*----------------------------------------------------------------------------*/
++static void start_search(raopsr_t *ctx, const char *dacp_id, const char *remote_id) {
++	stop_search(ctx);
++
++	// an empty identifier would match any service
++	if (!dacp_id || !remote_id || !*remote_id || strlen(dacp_id) < 8) return;
++	for (const char *p = dacp_id; *p; p++) if (!isxdigit((unsigned char) *p)) return;
++
++	strlcpy_x(ctx->active_remote.DACPid, dacp_id, sizeof(ctx->active_remote.DACPid));
++	strlcpy_x(ctx->active_remote.id, remote_id, sizeof(ctx->active_remote.id));
++	ctx->active_remote.peer = ctx->peer;
++
++	ctx->active_remote.handle = mdnssd_init(false, ctx->host, ctx->peer, true);
++	if (!ctx->active_remote.handle) return;
++
++	if (pthread_create(&ctx->search_thread, NULL, &search_remote, ctx)) {
++		mdnssd_close(ctx->active_remote.handle);
++		ctx->active_remote.handle = NULL;
++	}
++}
++
++/*----------------------------------------------------------------------------*/
++static void stop_search(raopsr_t *ctx) {
++	// the thread uses the handle, so it is only released once the thread is gone
++	if (ctx->active_remote.handle) {
++		mdnssd_stop(ctx->active_remote.handle);
++		pthread_join(ctx->search_thread, NULL);
++		mdnssd_close(ctx->active_remote.handle);
++	}
++
++	memset(&ctx->active_remote, 0, sizeof(ctx->active_remote));
++}
++
+ 
+ /*----------------------------------------------------------------------------*/
+ static char *rsa_apply(unsigned char *input, int inlen, int *outlen, int mode) {
+@@ -736,7 +800,10 @@ static char *rsa_apply(unsigned char *input, int inlen, int *outlen, int mode) {
+ 	rsa = PEM_read_bio_RSAPrivateKey(bmem, NULL, NULL, NULL);
+ 	BIO_free(bmem);
+ 
+-	out = malloc(RSA_size(rsa));
++	*outlen = -1;
++	if (!rsa) return NULL;
++
++	out = calloc(1, RSA_size(rsa));
+ 	switch (mode) {
+ 		case RSA_MODE_AUTH:
+ 			*outlen = RSA_private_encrypt(inlen, input, out, rsa,
+@@ -769,8 +836,14 @@ static int  base64_pad(char *src, char **padded) {
+ static void on_dmap_string(void *ctx, const char *code, const char *name, const char *buf, size_t len) {
+ 	raopsr_metadata_t *metadata = (raopsr_metadata_t *) ctx;
+ 
+-	// make sure we stay null-terminated
+-	if (!strcasecmp(code, "minm")) metadata->title = strndup(buf, len);
+-	else if (!strcasecmp(code, "asar")) metadata->artist = strndup(buf, len);
+-	else if (!strcasecmp(code, "asal")) metadata->album = strndup(buf, len);
++	char **item = NULL;
++
++	if (!strcasecmp(code, "minm")) item = &metadata->title;
++	else if (!strcasecmp(code, "asar")) item = &metadata->artist;
++	else if (!strcasecmp(code, "asal")) item = &metadata->album;
++	if (!item) return;
++
++	// make sure we stay null-terminated, and keep only the last of repeated items
++	free(*item);
++	*item = strndup(buf, min(len, 512));
+ }
+diff --git a/src/raop_streamer.c b/src/raop_streamer.c
+index 178295c..9f17b10 100644
+--- a/src/raop_streamer.c
++++ b/src/raop_streamer.c
+@@ -21,6 +21,7 @@
+ #include "raop_streamer.h"
+ #include "encoder.h"
+ #include "alac.h"
++#include "bridge_policy.h"
+ 
+ #include "cross_net.h"
+ #include "cross_log.h"
+@@ -44,6 +45,7 @@ static log_level 	*loglevel = &raop_loglevel;
+ // default buffer size
+ #define BUFFER_FRAMES 2048
+ #define MAX_PACKET    2048
++#define MAX_FRAME_SIZE 1024
+ #define CACHE_SIZE (2048*1024)
+ 
+ #define RTP_SYNC 0x01
+@@ -128,7 +130,7 @@ typedef struct raopst_s {
+ } raopst_t;
+ 
+ #define BUFIDX(seqno) ((seq_t)(seqno) % BUFFER_FRAMES)
+-static void 	buffer_alloc(abuf_t *audio_buffer, int size);
++static bool 	buffer_alloc(abuf_t *audio_buffer, int size);
+ static void 	buffer_release(abuf_t *audio_buffer);
+ static void 	buffer_reset(abuf_t *audio_buffer);
+ 
+@@ -142,12 +144,34 @@ static bool 	handle_http(raopst_t *ctx, int sock);
+ static int	  	seq_order(seq_t a, seq_t b);
+ 
+ /*---------------------------------------------------------------------------*/
+-static alac_file* alac_init(int fmtp[32]) {
++/* The SDP format line sizes every buffer, so take exactly what AirPlay 1 uses:
++ * <payload> <frames> <version> <bits> <pb> <mb> <kb> <channels> <run> <x> <x> <rate> */
++static bool parse_fmtp(char *str, int fmtp[12]) {
++	char *arg;
++	int count = 0;
++
++	while (str && (arg = strsep(&str, " \t")) != NULL) {
++		char *end;
++		if (!*arg) continue;
++		if (count == 12) return false;
++		errno = 0;
++		long value = strtol(arg, &end, 10);
++		if (*end || errno || value < 0 || value > 1000000) return false;
++		fmtp[count++] = (int) value;
++	}
++
++	return count == 12 && fmtp[1] >= 16 && fmtp[1] <= MAX_FRAME_SIZE && fmtp[3] == 16 &&
++		   fmtp[4] <= 255 && fmtp[5] <= 255 && fmtp[6] >= 1 && fmtp[6] <= 16 &&
++		   fmtp[7] == 2 && fmtp[11] == 44100;
++}
++
++/*---------------------------------------------------------------------------*/
++static alac_file* alac_init(int fmtp[12]) {
+ 	int sample_size = fmtp[3];
+ 
+ 	if (sample_size != 16) {
+ 		LOG_ERROR("sample size must be 16 %d", sample_size);
+-		return false;
++		return NULL;
+ 	}
+ 
+ 	alac_file* alac = create_alac(sample_size, 2);
+@@ -168,7 +192,11 @@ static alac_file* alac_init(int fmtp[32]) {
+ 	alac->setinfo_82 			    = fmtp[9];
+ 	alac->setinfo_86 				= fmtp[10];
+ 	alac->setinfo_8a_rate			= fmtp[11];
+-	allocate_buffers(alac);
++
++	if (!allocate_buffers(alac)) {
++		delete_alac(alac);
++		return NULL;
++	}
+ 
+ 	return alac;
+ }
+@@ -182,11 +210,18 @@ raopst_resp_t raopst_init(struct in_addr host, struct in_addr peer, char *codec,
+ 								raopst_cb_t event_cb, raop_http_cb_t http_cb,
+ 								unsigned short port_base, unsigned short port_range,
+ 								int http_length) {
+-	char *arg, *p;
+-	int fmtp[12];
++	char *p;
++	int fmtp[12] = { 0 };
+ 	bool rc = true;
+-	raopst_t *ctx = calloc(1, sizeof(raopst_t));
+ 	raopst_resp_t resp = { 0, 0, 0, 0, NULL };
++
++	// refuse before anything has been allocated
++	if (!parse_fmtp(fmtpstr, fmtp)) {
++		LOG_ERROR("unsupported audio format", NULL);
++		return resp;
++	}
++
++	raopst_t *ctx = calloc(1, sizeof(raopst_t));
+ 	struct {
+ 		unsigned short count, offset;
+ 	} port = { 0 };
+@@ -196,6 +231,7 @@ raopst_resp_t raopst_init(struct in_addr host, struct in_addr peer, char *codec,
+ 	if (!ctx) return resp;
+ 	
+ 	ctx->http_cache = malloc(CACHE_SIZE);
++	ctx->http_listener = -1;
+ 	ctx->http_length = http_length;
+ 	ctx->host = host;
+ 	ctx->peer = peer;
+@@ -237,9 +273,6 @@ raopst_resp_t raopst_init(struct in_addr host, struct in_addr peer, char *codec,
+ 		ctx->decrypt = true;
+ 	}
+ 
+-	memset(fmtp, 0, sizeof(fmtp));
+-	for (int i = 0; (arg = strsep(&fmtpstr, " \t")); i++) fmtp[i] = atoi(arg);
+-
+ 	ctx->frame_size = fmtp[1];
+ 	ctx->silence_frame = (char*) calloc(ctx->frame_size, 4);
+ 	if ((p = strchr(latencies, ':')) != NULL) {
+@@ -249,9 +282,8 @@ raopst_resp_t raopst_init(struct in_addr host, struct in_addr peer, char *codec,
+ 
+ 	// alac decoder
+ 	ctx->alac_codec = alac_init(fmtp);
+-	rc &= ctx->alac_codec != NULL;
+-
+-	buffer_alloc(ctx->audio_buffer, ctx->frame_size*4);
++	rc &= ctx->alac_codec != NULL && ctx->http_cache && ctx->silence_frame && ctx->encoder;
++	rc &= buffer_alloc(ctx->audio_buffer, ctx->frame_size*4);
+ 
+ 	for (int i = 0; rc && i < 3; i++) {
+ 		do {
+@@ -265,15 +297,15 @@ raopst_resp_t raopst_init(struct in_addr host, struct in_addr peer, char *codec,
+ 	}
+ 
+ 	// create http port and start listening
+-	do {
++	if (rc) do {
+ 		resp.hport = port_base + ((port.offset + port.count++) % port_range);
+ 		ctx->http_listener = bind_socket(ctx->host, &resp.hport, SOCK_STREAM);
+ 	} while (ctx->http_listener < 0 && port.count < port_range);
+ 
+ 	int i = 128*1024;
+-	setsockopt(ctx->http_listener, SOL_SOCKET, SO_SNDBUF, (void*) &i, sizeof(i));
+-	rc &= ctx->http_listener > 0;
+-	rc &= listen(ctx->http_listener, 1) == 0;
++	rc = rc && ctx->http_listener > 0;
++	if (rc) setsockopt(ctx->http_listener, SOL_SOCKET, SO_SNDBUF, (void*) &i, sizeof(i));
++	rc = rc && listen(ctx->http_listener, 1) == 0;
+ 	// Readiness can disappear before accept (e.g. a reset queued connection).
+ 	if (rc) set_nonblock(ctx->http_listener);
+ 
+@@ -334,7 +366,7 @@ void raopst_end(raopst_t *ctx) {
+ 	for (int i = 0; i < 3; i++) if (ctx->rtp_sockets[i].sock > 0) closesocket(ctx->rtp_sockets[i].sock);
+ 
+ 	delete_alac(ctx->alac_codec);
+-	encoder_delete(ctx->encoder);
++	if (ctx->encoder) encoder_delete(ctx->encoder);
+ 
+ 	pthread_mutex_destroy(&ctx->ab_mutex);
+ 	pthread_mutex_destroy(&ctx->http_mutex);
+@@ -392,11 +424,12 @@ void raopst_record(raopst_t *ctx, unsigned short seqno, unsigned rtptime) {
+ }
+ 
+ /*---------------------------------------------------------------------------*/
+-static void buffer_alloc(abuf_t *audio_buffer, int size) {
++static bool buffer_alloc(abuf_t *audio_buffer, int size) {
+ 	for (int i = 0; i < BUFFER_FRAMES; i++) {
+-		audio_buffer[i].data = malloc(size);
++		if ((audio_buffer[i].data = calloc(1, size)) == NULL) return false;
+ 		audio_buffer[i].ready = 0;
+ 	}
++	return true;
+ }
+ 
+ /*---------------------------------------------------------------------------*/
+@@ -419,18 +452,25 @@ static int seq_order(seq_t a, seq_t b) {
+ 
+ /*---------------------------------------------------------------------------*/
+ static void alac_decode(raopst_t *ctx, int16_t *dest, char *buf, int len, int *outsize) {
+-	unsigned char packet[MAX_PACKET];
++	unsigned char packet[MAX_PACKET], *input = (unsigned char*) buf;
+ 	unsigned char iv[16];
+-	int aeslen;
+-	assert(len<=MAX_PACKET);
++
++	if (len > MAX_PACKET) len = MAX_PACKET;
+ 
+ 	if (ctx->decrypt) {
+-		aeslen = len & ~0xf;
++		int aeslen = len & ~0xf;
+ 		memcpy(iv, ctx->aesiv, sizeof(iv));
+ 		AES_cbc_encrypt((unsigned char*)buf, packet, aeslen, &ctx->aes, iv, AES_DECRYPT);
+ 		memcpy(packet+aeslen, buf+aeslen, len-aeslen);
+-		decode_frame(ctx->alac_codec, packet, dest, outsize);
+-	} else decode_frame(ctx->alac_codec, (unsigned char*) buf, dest, outsize);
++		input = packet;
++	}
++
++	// a malformed packet plays as one frame of silence
++	if (!decode_frame(ctx->alac_codec, input, len, dest, outsize)) {
++		LOG_DEBUG("[%p]: malformed audio packet of %d bytes", ctx, len);
++		*outsize = ctx->frame_size * 4;
++		memset(dest, 0, *outsize);
++	}
+ }
+ 
+ /*---------------------------------------------------------------------------*/
+@@ -475,11 +515,16 @@ static void buffer_put_packet(raopst_t* ctx, seq_t seqno, unsigned rtptime, bool
+ 		}
+ 	} else if (ctx->state == RTP_STREAM && ctx->first_seqno != -1 && seq_order(ctx->first_seqno, seqno + 1)) {
+ 		// now we're talking, but first discard all packets with a seqno below first_seqno AND not ready
+-		while (seq_order(ctx->ab_read, ctx->first_seqno) ||
+-			!ctx->audio_buffer[BUFIDX(ctx->ab_read)].ready) {
++		while (seq_order(ctx->ab_read, ctx->ab_write + 1) && (seq_order(ctx->ab_read, ctx->first_seqno) ||
++			!ctx->audio_buffer[BUFIDX(ctx->ab_read)].ready)) {
+ 			ctx->audio_buffer[BUFIDX(ctx->ab_read)].ready = false;
+ 			ctx->ab_read++;
+ 		}
++		// nothing usable was buffered, so this packet is the first one
++		if (!seq_order(ctx->ab_read, ctx->ab_write + 1)) {
++			ctx->ab_write = seqno - 1;
++			ctx->ab_read = seqno;
++		}
+ 		ctx->state = RTP_PLAY;
+ 		ctx->first_seqno = -1;
+ 		encoder_open(ctx->encoder);
+@@ -598,8 +643,11 @@ static void *rtp_thread_func(void *arg) {
+ 
+ 	while (ctx->running) {
+ 		ssize_t plen;
+-		char type, packet[MAX_PACKET];
+-		socklen_t rtp_client_len = sizeof(struct sockaddr_storage);
++		char type;
++		// headers are read as 16 and 32 bits words
++		char packet[MAX_PACKET] __attribute__((aligned(8)));
++		struct sockaddr_in from = { 0 };
++		socklen_t rtp_client_len = sizeof(from);
+ 		int idx = 0;
+ 		char *pktp = packet;
+ 		struct timeval timeout = {0, 50*1000};
+@@ -612,15 +660,20 @@ static void *rtp_thread_func(void *arg) {
+ 		for (i = 0; i < 3; i++)
+ 			if (FD_ISSET(ctx->rtp_sockets[i].sock, &fds)) idx = i;
+ 
+-		plen = recvfrom(ctx->rtp_sockets[idx].sock, packet, sizeof(packet), 0, (struct sockaddr*) &ctx->rtp_host, &rtp_client_len);
++		plen = recvfrom(ctx->rtp_sockets[idx].sock, packet, sizeof(packet), 0, (struct sockaddr*) &from, &rtp_client_len);
++
++		// audio, control and timing must come from the device that owns the RTSP session
++		if (plen < 0 || rtp_client_len != sizeof(from) || from.sin_family != AF_INET ||
++			from.sin_addr.s_addr != ctx->peer.s_addr) continue;
++		ctx->rtp_host = from;
+ 
+ 		if (!ntp_sent) {
+ 			LOG_WARN("[%p]: NTP request not sent yet", ctx);
+ 			ntp_sent = rtp_request_timing(ctx);
+ 		}
+ 
+-		if (plen < 0) continue;
+-		assert(plen <= MAX_PACKET);
++		// no packet type is shorter than that
++		if (plen < 16) continue;
+ 
+ 		type = packet[1] & ~0x80;
+ 		pktp = packet;
+@@ -659,6 +712,7 @@ static void *rtp_thread_func(void *arg) {
+ 
+ 			// sync packet
+ 			case 0x54: {
++				if (plen < 20) break;
+ 				uint32_t rtp_now_latency = ntohl(*(uint32_t*)(pktp+4));
+ 				uint32_t rtp_now = ntohl(*(uint32_t*)(pktp+16));
+ 
+@@ -668,7 +722,11 @@ static void *rtp_thread_func(void *arg) {
+ 				ctx->timing.rtp_remote = (((uint64_t)ntohl(*(uint32_t*)(pktp + 8))) << 32) + ntohl(*(uint32_t*)(pktp + 12));
+ 
+ 				// re-align timestamp and expected local playback time
+-				if (!ctx->latency) ctx->latency = rtp_now - rtp_now_latency;
++				if (!ctx->latency) {
++					uint32_t latency = rtp_now - rtp_now_latency;
++					// more than half of the buffer cannot be held
++					ctx->latency = min(latency, (uint32_t) (BUFFER_FRAMES / 2 * ctx->frame_size));
++				}
+ 				ctx->synchro.rtp = rtp_now - ctx->latency;
+ 
+ 				// now we are synced on RTP frames
+@@ -703,6 +761,7 @@ static void *rtp_thread_func(void *arg) {
+ 
+ 			// NTP timing packet
+ 			case 0x53: {
++				if (plen < 24) break;
+ 				uint64_t expected;
+ 				int64_t delta = 0;
+ 				uint32_t reference   = ntohl(*(uint32_t*)(pktp+12)); // only low 32 bits in our case
+@@ -789,7 +848,7 @@ static bool rtp_request_timing(raopst_t *ctx) {
+ 	unsigned char req[32];
+ 	uint32_t now = gettime_ms();
+ 	int i;
+-	struct sockaddr_in host;
++	struct sockaddr_in host = { 0 };
+ 
+ 	LOG_DEBUG("[%p]: timing request now:%u (port: %hu)", ctx, now, ctx->rtp_sockets[TIMING].rport);
+ 
+@@ -981,7 +1040,16 @@ static void *http_thread_func(void *arg) {
+ 
+ 			if (select(ctx->http_listener + 1, &rfds, NULL, NULL, &timeout) > 0) {
+ 				pthread_mutex_lock(&ctx->http_mutex);
+-				if (ctx->running) ctx->http_socket = accept(ctx->http_listener, NULL, NULL);
++				if (ctx->running) {
++					struct sockaddr_in from = { 0 };
++					socklen_t len = sizeof(from);
++					ctx->http_socket = accept(ctx->http_listener, (struct sockaddr*) &from, &len);
++					if (ctx->http_socket != -1 && !bridge_speaker_allowed(from.sin_addr)) {
++						LOG_WARN("[%p]: HTTP connection refused: not the speaker", ctx);
++						closesocket(ctx->http_socket);
++						ctx->http_socket = -1;
++					}
++				}
+ 				pthread_mutex_unlock(&ctx->http_mutex);
+ 			}
+ 
+@@ -1051,14 +1119,11 @@ static void *http_thread_func(void *arg) {
+ 					char buffer[ICY_LEN_MAX];
+ 
+ 					if (ctx->icy.updated) {
+-						char *format;
+-
+ 						// there is room for 1 extra byte at the beginning for length
+-						if (ctx->metadata.artwork) format = "NStreamTitle='%s%s%s';StreamURL='%s';";
+-						else format = "NStreamTitle='%s%s%s';";
+-						int len = sprintf(buffer, format, ctx->metadata.artist,
+-										 ctx->metadata.artist ? " - " : "",
+-										 ctx->metadata.title, ctx->metadata.artwork) - 1;
++						const char *artist = ctx->metadata.artist, *title = ctx->metadata.title;
++						int len = snprintf(buffer, sizeof(buffer), "NStreamTitle='%s%s%s';", artist ? artist : "",
++										   artist ? " - " : "", title ? title : "");
++						len = max(min(len, (int) sizeof(buffer) - 1) - 1, 0);
+ 						LOG_INFO("[%p]: ICY update %s", ctx, buffer + 1);
+ 						len_16 = (len + 15) / 16;
+ 						memset(buffer + len + 1, 0, len_16 * 16 - len);
+@@ -1197,10 +1262,12 @@ static bool handle_http(raopst_t *ctx, int sock) {
+ 			int sent;
+ 
+ 			bytes = min(bytes, ctx->http_count - offset - count);
++			// the cache is circular, never read across its end
++			bytes = min(bytes, CACHE_SIZE - ((offset + count) % CACHE_SIZE));
+ 			sent = send_data(ctx->http_length == -3, sock, ctx->http_cache + ((offset + count) % CACHE_SIZE), bytes, 0);
+ 
+-			if (sent < 0) {
+-				LOG_ERROR("[%p]: error re-sending range %u", ctx, offset);
++			if (sent <= 0) {
++				LOG_ERROR("[%p]: error re-sending range %zu", ctx, offset);
+ 				break;
+ 			}
+ 

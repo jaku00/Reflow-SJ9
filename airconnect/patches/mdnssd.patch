@@ -1,0 +1,976 @@
+diff --git a/mdnssd-core.h b/mdnssd-core.h
+index 6ee4c52..afcdc80 100644
+--- a/mdnssd-core.h
++++ b/mdnssd-core.h
+@@ -1,5 +1,6 @@
+ #pragma once
+ 
++#include <stdatomic.h>
+ #include "mdnssd.h"
+ 
+ #if !defined(_WIN32)
+@@ -31,6 +32,9 @@
+ // TODO not sure about this
+ #define MAX_RR_NAME_SIZE (256)
+ #define MAX_DEREFERENCE_COUNT (40)
++// a cache entry is created by any unknown name, so their number has to be bounded
++#define MAX_CACHE_RECORDS (64)
++#define MAX_TTL (86400)
+ 
+ #define NFREE(p) { if (p) free(p); }
+ 
+@@ -73,7 +77,7 @@ typedef struct {
+   uint16_t class;
+   uint32_t ttl;
+   uint16_t rdata_length;
+-  void* rdata;
++  const char* rdata;
+ } mDNSResourceRecord;
+ 
+ typedef struct slist_s {
+@@ -101,6 +105,8 @@ typedef struct mdnssd_handle_s {
+ 	int sock;
+ 	enum { MDNS_IDLE, MDNS_RUNNING } state;
+ 	mdnssd_control_e control;
++	atomic_bool stop;
++	struct in_addr peer;	// the only host whose answers are considered
+ 	struct context_s {
+ 		const char* query;
+ 		slist_t* slist;
+@@ -124,28 +130,21 @@ static item_t *insert_tail_item(item_t *item, item_t **list);
+ static void   clear_list(item_t *list, void (*clean)(void *));
+ 
+ static void store_a(struct context_s *context, mDNSResourceRecord* rr);
+-static void store_other(struct in_addr host, struct context_s *context, char *message, mDNSResourceRecord* rr);
++static void store_other(struct in_addr host, struct context_s *context, const char *message, const char *end, mDNSResourceRecord* rr);
+ 
+ static int debug(const char* format, ...);
+ 
+-static mDNSFlags* mdns_parse_header_flags(uint16_t data);
+ static uint16_t mdns_pack_header_flags(mDNSFlags flags);
+ static char* mdns_pack_question(mDNSQuestion* q, size_t* size);
+-static void mdns_message_print(mDNSMessage* msg);
+ static mDNSMessage* mdns_build_query_message(char* query, uint16_t query_type, bool unicast);
+ static char* mdns_pack_message(mDNSMessage* msg, size_t* pack_length);
+ 
+-static int mdns_parse_question(char* message, char* data, int size);
++static int mdns_parse_question(const char* message, const char* data, int size);
+ 
+-static int mdns_parse_rr_a(char* data, struct in_addr *addr);
+-static int mdns_parse_rr_ptr(char* message, char* data, char **name);
+-static int mdns_parse_rr_srv(char* message, char* data, char **hostname, unsigned short *port);
+-static void mdns_parse_rr_txt(char* message, mDNSResourceRecord* rr, char **txt, int *length);
+-static int mdns_parse_rr(struct in_addr host, struct context_s *context, char* message, char* rrdata, int size, int is_answer);
+-static int mdns_parse_message_net(struct in_addr host, struct context_s *context, char* data, int size, mDNSMessage* msg);
+-static char* parse_rr_name(char* message, char* name, int *parsed);
+-
+-static uint16_t get_offset(char* data);
++static void mdns_parse_rr_a(const char* data, struct in_addr *addr);
++static int mdns_parse_rr(struct in_addr host, struct context_s *context, const char* message, const char* rrdata, int size, int is_answer);
++static int mdns_parse_message_net(struct in_addr host, struct context_s *context, const char* data, int size);
++static char* parse_rr_name(const char* message, const char* end, const char* name, int *parsed);
+ 
+ static void free_resource_record(mDNSResourceRecord* rr);
+ static void clear_context(struct context_s *context);
+diff --git a/mdnssd.c b/mdnssd.c
+index bcf8050..0bb4308 100644
+--- a/mdnssd.c
++++ b/mdnssd.c
+@@ -37,6 +37,7 @@
+ #include <stdio.h>
+ #include <string.h>
+ #include <stdbool.h>
++#include <errno.h>
+ #include <time.h>
+ 
+ #include "mdnssd.h"
+@@ -205,31 +206,6 @@ static char* prepare_query_string(const char* name) {
+ }
+ 
+ 
+-// expects host byte_order
+-/*---------------------------------------------------------------------------*/
+-static mDNSFlags* mdns_parse_header_flags(uint16_t data) {
+-  mDNSFlags* flags = malloc(sizeof(mDNSFlags));
+-
+-  if(!flags) {
+-	debug("could not allocate memory for parsing header flags");
+-	return NULL;
+-  }
+-
+-  flags->rcode = data & 0xf;
+-  flags->cd = (data >> 4) & 1;
+-  flags->ad = (data >> 5) & 1;
+-  flags->zero = (data >> 6) & 1;
+-  flags->ra = (data >> 7) & 1;
+-  flags->rd = (data >> 8) & 1;
+-  flags->tc = (data >> 9) & 1;
+-  flags->aa = (data >> 10) & 1;
+-  flags->opcode = (data >> 14) & 0xf;
+-  flags->qr = (data >> 15) & 1;
+-
+-  return flags;
+-}
+-
+-
+ // outputs host byte order
+ /*---------------------------------------------------------------------------*/
+ static uint16_t mdns_pack_header_flags(mDNSFlags flags) {
+@@ -296,231 +272,75 @@ static char* mdns_pack_question(mDNSQuestion* q, size_t* size) {
+ 
+ // parse question section
+ /*---------------------------------------------------------------------------*/
+-static int mdns_parse_question(char* message, char* data, int size) {
+-  mDNSQuestion q;
+-  char* cur;
++static int mdns_parse_question(const char* message, const char* data, int size) {
+   int parsed = 0;
++  char* name = parse_rr_name(message, data + size, data, &parsed);
+ 
+-  cur = data;
+-  // TODO check for invalid length
+-  q.qname = parse_rr_name(message, data, &parsed);
+-  free(q.qname);
+-  cur += parsed;
+-  if(parsed > size) {
+-	debug("qname is too long");
+-	return 0;
+-  }
+-
+-  memcpy(&(q.qtype), cur, 2);
+-  q.qtype = ntohs(q.qtype);
+-  cur += 2;
+-  parsed += 2;
+-  if(parsed > size) {
+-	return 0;
+-  }
+-
+-  memcpy(&(q.qclass), cur, 2);
+-  q.qclass = ntohs(q.qclass);
+-  cur += 2;
+-  parsed += 2;
+-  if(parsed > size) {
+-	return 0;
+-  }
+-
+-  return parsed;
+-}
+-
+-
+-/*---------------------------------------------------------------------------*/
+-static void mdns_message_print(mDNSMessage* msg) {
+-
+-  mDNSFlags* flags = mdns_parse_header_flags(msg->flags);
++  if (!name) return 0;
++  free(name);
+ 
+-  if (!flags) return;
+-/*
+-  debug("ID: %u\n", msg->id);
+-  debug("Flags: \n");
+-  debug("      QR: %u\n", flags->qr);
+-  debug("  OPCODE: %u\n", flags->opcode);
+-  debug("      AA: %u\n", flags->aa);
+-  debug("      TC: %u\n", flags->tc);
+-  debug("      RD: %u\n", flags->rd);
+-  debug("      RA: %u\n", flags->ra);
+-  debug("       Z: %u\n", flags->zero);
+-  debug("      AD: %u\n", flags->ad);
+-  debug("      CD: %u\n", flags->cd);
+-  debug("   RCODE: %u\n", flags->rcode);
+-  debug("\n");
+-  debug("QDCOUNT: %u\n", msg->qd_count);
+-  debug("ANCOUNT: %u\n", msg->an_count);
+-  debug("NSCOUNT: %u\n", msg->ns_count);
+-  debug("ARCOUNT: %u\n", msg->ar_count);
+-  debug("Resource records:\n");
+-*/
+-  free(flags);
++  // type and class follow
++  return size - parsed >= 4 ? parsed + 4 : 0;
+ }
+ 
+ 
+ // parse A resource record
+ /*---------------------------------------------------------------------------*/
+-static int mdns_parse_rr_a(char* data, struct in_addr *addr) {
++static void mdns_parse_rr_a(const char* data, struct in_addr *addr) {
+   addr->s_addr = INADDR_ANY;
+   // ignore local link responses
+-  if ((data[0] == '\xa9') && (data[1] == '\xfe')) return 4;
++  if ((data[0] == '\xa9') && (data[1] == '\xfe')) return;
+ 
+   memcpy(&(addr->s_addr), data, 4);
+ 
+   debug("        A: %s\n", inet_ntoa(*addr));
+-
+-  return 4;
+-}
+-
+-
+-// parse PTR resource record
+-/*---------------------------------------------------------------------------*/
+-static int mdns_parse_rr_ptr(char* message, char* data, char **name) {
+-  int parsed = 0;
+-
+-  *name = parse_rr_name(message, data, &parsed);
+-
+-  debug("        PTR: %s\n", *name);
+-
+-  return parsed;
+ }
+ 
+ 
+-// parse SRV resource record
++// parse a domain name of the type included in resource records. Nothing is read
++// at or after "end" and every compression pointer has to go strictly backwards,
++// so that crafted names can neither loop nor leave the message
+ /*---------------------------------------------------------------------------*/
+-static int mdns_parse_rr_srv(char* message, char* data, char **hostname, unsigned short *port) {
+-  uint16_t priority;
+-  uint16_t weight;
+-  int parsed = 0;
++static char* parse_rr_name(const char* message, const char* end, const char* name, int* parsed) {
++  const uint8_t *base = (const uint8_t*) message;
++  size_t size = end - message, pos = name - message, start = pos, limit = pos;
++  size_t used = 0, count = 0;
++  char out[MAX_RR_NAME_SIZE];
+ 
+-  // TODO currently we do nothing with the priority and weight
+-  memcpy(&priority, data, 2);
+-  priority = ntohs(priority);
+-  data += 2;
+-  parsed += 2;
+-
+-  memcpy(&weight, data, 2);
+-  weight = ntohs(weight);
+-  data += 2;
+-  parsed += 2;
+-
+-  memcpy(port, data, 2);
+-  *port = ntohs(*port);
+-  data += 2;
+-  parsed += 2;
+-
+-  *hostname = parse_rr_name(message, data, &parsed);
+-
+-  debug("        SRV target: %s\n", *hostname);
+-  debug("        SRV port: %u\n", *port);
+-
+-  return parsed;
+-}
+-
+-
+-// parse TXT resource record
+-/*---------------------------------------------------------------------------*/
+-static void mdns_parse_rr_txt(char* message, mDNSResourceRecord* rr, char**txt, int *length) {
+-  if ((*txt = malloc(rr->rdata_length)) != NULL) {
+-	memcpy(*txt, rr->rdata, rr->rdata_length);
+-	*length = rr->rdata_length;
+-  }
+-}
+-
+-
+-// get name compression offset
+-/*---------------------------------------------------------------------------*/
+-static uint16_t get_offset(char* data) {
+-  uint16_t offset;
+-
+-  memcpy(&offset, data, 2);
+-  offset = ntohs(offset);
++  while (1) {
++	if (pos >= size) return NULL;
++	uint8_t len = base[pos];
++
++	if ((len & 0xc0) == 0xc0) {
++	  if (pos + 1 >= size) return NULL;
++	  size_t target = ((len & 0x3f) << 8) | base[pos + 1];
++	  if (!used) used = pos + 2 - start;
++	  if (target >= limit) return NULL;
++	  limit = pos = target;
++	  continue;
++	}
+ 
+-  if((offset >> 14) & 3) {
+-	// this means that the name is a reference to
+-	// a string instead of a string
+-	offset &= 0x3fff; // change two most significant bits to 0
+-	return offset;
+-  }
+-  return 0;
++	// other label types do not exist
++	if (len & 0xc0) return NULL;
+ 
+-};
++	if (!len) {
++	  if (!used) used = pos + 1 - start;
++	  break;
++	}
+ 
++	if (len >= size - pos || count + len + 2 > sizeof(out)) return NULL;
++	// names are handled as strings
++	if (memchr(base + pos + 1, '\0', len)) return NULL;
+ 
+-// parse a domain name
+-// of the type included in resource records
+-/*---------------------------------------------------------------------------*/
+-static char* parse_rr_name(char* message, char* name, int* parsed) {
+-
+-  int dereference_count = 0;
+-  uint16_t offset;
+-  int label_len;
+-  char* out;
+-  int out_i = 0;
+-  int i = 0;
+-  int did_jump = 0;
+-  int pars = 0;
+-
+-  out = malloc(MAX_RR_NAME_SIZE);
+-  if(!out) {
+-	debug("could not allocate memory for resource record name");
+-	return NULL;
++	if (count) out[count++] = '.';
++	memcpy(out + count, base + pos + 1, len);
++	count += len;
++	pos += len + 1;
+   }
+ 
+-  while(1) {
+-	offset = get_offset(name);
+-	if(offset) {
+-	  if(!did_jump) {
+-		pars += 2; // parsed two bytes before jump
+-	  }
+-	  did_jump = 1;
+-	  name = message + offset;
+-	  dereference_count++;
+-	  if(dereference_count >= MAX_DEREFERENCE_COUNT) {
+-		// don't allow messages to crash this app
+-		free(out);
+-		return NULL;
+-	  }
+-	  continue;
+-	}
+-	// insert a dot between labels
+-	if(out_i > 0) {
+-	  out[out_i++] = '.';
+-
+-	  if(out_i+1 >= MAX_RR_NAME_SIZE) {
+-		free(out);
+-		return NULL;
+-	  }
+-	}
+-	// it wasn't an offset, so it must be a string length
+-	label_len = (int) name[0];
+-	name++;
+-	if(!did_jump) {
+-	  pars++;
+-	}
+-	for(i=0; i < label_len; i++) {
+-	  out[out_i++] = name[i];
+-	  if(out_i+1 >= MAX_RR_NAME_SIZE) {
+-		free(out);
+-		return NULL;
+-	  }
+-	  if(!did_jump) {
+-		pars++;
+-	  }
+-	}
+-	name += label_len;
+-	if(name[0] == '\0') {
+-	  out[out_i] = '\0';
+-	  if(!did_jump && label_len) {
+-		pars++;
+-	  }
+-	  *parsed += pars;
+-	  return out;
+-	}
+-  }
++  out[count] = '\0';
++  *parsed += (int) used;
++  return strdup(out);
+ }
+ 
+ 
+@@ -536,67 +356,51 @@ static void free_resource_record(mDNSResourceRecord* rr) {
+ // parse a resource record
+ // the answer, authority and additional sections all use the resource record format
+ /*---------------------------------------------------------------------------*/
+-static int mdns_parse_rr(struct in_addr host, struct context_s *context, char* message, char* rrdata, int size, int is_answer) {
++static int mdns_parse_rr(struct in_addr host, struct context_s *context, const char* message, const char* rrdata, int size, int is_answer) {
+   mDNSResourceRecord rr;
+   int parsed = 0;
+-  char* cur = rrdata;
+-
+-  rr.name = NULL;
++  const char* cur;
+ 
+-  rr.name = parse_rr_name(message, rrdata, &parsed);
++  rr.name = parse_rr_name(message, rrdata + size, rrdata, &parsed);
+   if(!rr.name) {
+-	// TODO are calling functions dealing with this correctly?
+-	free_resource_record(&rr);
+ 	debug("parsing resource record name failed\n");
+ 	return 0;
+   }
+ 
+-  cur += parsed;
+-
+-  // +10 because type, class, ttl and rdata_lenth
+-  // take up total 10 bytes
+-  if(parsed+10 > size) {
++  // type, class, ttl and rdata_length take up total 10 bytes
++  if(size - parsed < 10) {
+ 	free_resource_record(&rr);
+ 	return 0;
+   }
+ 
+-  debug("      Resource Record Name: %s\n", rr.name);
+-  
++  cur = rrdata + parsed;
++  parsed += 10;
++
+   memcpy(&(rr.type), cur, 2);
+   rr.type = ntohs(rr.type);
+-  cur += 2;
+-  parsed += 2;
+-
+-  debug("      Resource Record Type: %u\n", rr.type);
+-  
+-  memcpy(&(rr.class), cur, 2);
++  memcpy(&(rr.class), cur + 2, 2);
+   rr.class = ntohs(rr.class);
+-  cur += 2;
+-  parsed += 2;
+-
+-  memcpy(&(rr.ttl), cur, 4);
++  memcpy(&(rr.ttl), cur + 4, 4);
+   rr.ttl = ntohl(rr.ttl);
+-  cur += 4;
+-  parsed += 4;
++  if (rr.ttl > MAX_TTL) rr.ttl = MAX_TTL;
++  memcpy(&(rr.rdata_length), cur + 8, 2);
++  rr.rdata_length = ntohs(rr.rdata_length);
+ 
++  debug("      Resource Record Name: %s\n", rr.name);
++  debug("      Resource Record Type: %u\n", rr.type);
+   debug("      ttl: %u\n", rr.ttl);
+ 
+-  memcpy(&(rr.rdata_length), cur, 2);
+-  rr.rdata_length = ntohs(rr.rdata_length);
+-  cur += 2;
+-  parsed += 2;
+-
+-  if(parsed > size) {
++  if(rr.rdata_length > size - parsed) {
+ 	free_resource_record(&rr);
+ 	return 0;
+   }
+ 
+-  rr.rdata = cur;
++  rr.rdata = cur + 10;
+   parsed += rr.rdata_length;
+ 
+   if (is_answer) {
+ 	if (rr.type == DNS_RR_TYPE_A) store_a(context, &rr);
+-	else store_other(host, context, message, &rr);
++	else store_other(host, context, message, rr.rdata + rr.rdata_length, &rr);
+   }
+ 
+   free_resource_record(&rr);
+@@ -607,46 +411,28 @@ static int mdns_parse_rr(struct in_addr host, struct context_s *context, char* m
+ }
+ 
+ 
+-// TODO this only parses the header so far
++// returns the number of bytes parsed, 0 when anything in the message is malformed
+ /*---------------------------------------------------------------------------*/
+-static int mdns_parse_message_net(struct in_addr host, struct context_s *context, char* data, int size, mDNSMessage* msg) {
+-
+-  int parsed = 0;
+-  int i;
+-
+-  if(size < DNS_HEADER_SIZE) {
+-	return 0;
+-  }
+-
+-  memcpy(msg, data, DNS_HEADER_SIZE);
+-  msg->id = ntohs(msg->id);
+-  msg->flags = ntohs(msg->flags);
+-  msg->qd_count = ntohs(msg->qd_count);
+-  msg->an_count = ntohs(msg->an_count);
+-  msg->ns_count = ntohs(msg->ns_count);
+-  msg->ar_count = ntohs(msg->ar_count);
+-  parsed += DNS_HEADER_SIZE;
+-
+-  mdns_message_print(msg);
++static int mdns_parse_message_net(struct in_addr host, struct context_s *context, const char* data, int size) {
++  uint16_t header[DNS_HEADER_SIZE / 2];
++  int parsed = DNS_HEADER_SIZE;
+ 
+-  debug("  Question records [%u] (not shown)\n", msg->qd_count);
+-  for(i=0; i < msg->qd_count; i++) {
+-	parsed += mdns_parse_question(data, data+parsed, size-parsed);
+-  }
++  if(size < DNS_HEADER_SIZE) return 0;
+ 
+-  debug("  Answer records [%u]\n", msg->an_count);
+-  for(i=0; i < msg->an_count; i++) {
+-	parsed += mdns_parse_rr(host, context, data, data+parsed, size-parsed, 1);
+-  }
++  memcpy(header, data, DNS_HEADER_SIZE);
+ 
+-  debug("  Nameserver records [%u] (not shown)\n", msg->ns_count);
+-  for(i=0; i < msg->ns_count; i++) {
+-	parsed += mdns_parse_rr(host, context, data, data+parsed, size-parsed, 0);
+-  }
++  // questions, answers, name servers and additional records
++  for (int section = 0; section < 4; section++) {
++	int count = ntohs(header[2 + section]);
++	debug("  Section %d records [%u]\n", section, count);
+ 
+-  debug("  Additional records [%u] (not shown)\n", msg->ns_count);
+-  for(i=0; i < msg->ar_count; i++) {
+-	parsed += mdns_parse_rr(host, context, data, data+parsed, size-parsed, 1);
++	while (count--) {
++	  int used = section ? mdns_parse_rr(host, context, data, data + parsed, size - parsed, section != 2) :
++						   mdns_parse_question(data, data + parsed, size - parsed);
++	  // each record depends on where the previous one ends
++	  if (!used) return 0;
++	  parsed += used;
++	}
+   }
+ 
+   return parsed;
+@@ -726,41 +512,22 @@ static char* mdns_pack_message(mDNSMessage* msg, size_t* pack_length) {
+ // parse TXT resource record
+ /*---------------------------------------------------------------------------*/
+ static void mdns_parse_txt(char *txt, int txt_length, mdnssd_service_t *s) {
+-	int len = 0, count = 0;
+-	char *p;
+-	int i;
++	const uint8_t *p = (const uint8_t*) txt, *end = p + txt_length;
++	int count = 0;
+ 
+-	if (!txt) return;
++	if (!txt || txt_length <= 0) return;
+ 
+-	while (len + count < txt_length) {
+-		len += * ((char*) txt + len + count);
+-		count++;
+-	}
++	// strings are made of an unsigned length and that many bytes
++	for (const uint8_t *q = p; q < end && *q < end - q; q += *q + 1) count++;
++	if (!count || (s->attr = calloc(count, sizeof(mdnssd_txt_attr_t))) == NULL) return;
+ 
+-	s->attr_count = count;
+-	s->attr = malloc(count * sizeof(mdnssd_txt_attr_t));
+-
+-	p = txt;
+-	for (i = 0; i < count; i++) {
+-		char *value = memchr(p + 1, '=', *p);
+-		if (value) {
+-			len = *p - (value - (p + 1)) - 1;
+-			s->attr[i].value = malloc(len + 1);
+-			memcpy(s->attr[i].value, value + 1, len);
+-			s->attr[i].value[len] = '\0';
+-			len = (value - (p + 1));
+-			s->attr[i].name = malloc(len + 1);
+-			memcpy(s->attr[i].name, p + 1, len);
+-			s->attr[i].name[len] = '\0';
+-		}
+-		else {
+-			len = *p;
+-			s->attr[i].name = malloc(len + 1);
+-			memcpy(s->attr[i].name, p + 1, len);
+-			s->attr[i].name[len] = '\0';
+-			s->attr[i].value = NULL;
+-		}
+-		p += *p + 1;
++	for (s->attr_count = count, count = 0; count < s->attr_count; count++, p += *p + 1) {
++		const char *item = (const char*) p + 1, *value = memchr(item, '=', *p);
++		size_t name_len = value ? (size_t) (value - item) : *p;
++
++		s->attr[count].name = strndup(item, name_len);
++		// attribute without a value is legitimate, caller always gets a string
++		s->attr[count].value = value ? strndup(value + 1, *p - name_len - 1) : strdup("");
+ 	}
+ }
+ 
+@@ -772,7 +539,7 @@ static int send_query(int sock, const char* query_arg, uint16_t query_type, bool
+   char* data;
+   size_t data_size;
+   int res;
+-  struct sockaddr_in addr;
++  struct sockaddr_in addr = { 0 };
+   socklen_t addrlen;
+   char* query_str;
+ 
+@@ -818,10 +585,12 @@ static int is_complete(slist_t *s) {
+ static void store_a(struct context_s *context, mDNSResourceRecord* rr) {
+   alist_t *b;
+   struct in_addr addr;
++  int count = 0;
+ 
++  if (rr->rdata_length != 4) return;
+   mdns_parse_rr_a(rr->rdata, &addr);
+ 
+-  for (b = context->alist; b; b = b->next) {
++  for (b = context->alist; b; b = b->next, count++) {
+ 
+ 	if (!strcmp(b->name, rr->name)) {
+ 		if (addr.s_addr) b->addr = addr;
+@@ -831,7 +600,9 @@ static void store_a(struct context_s *context, mDNSResourceRecord* rr) {
+ 	}
+   }
+ 
+-  b = malloc(sizeof(alist_t));
++  if (count >= MAX_CACHE_RECORDS) return;
++
++  b = calloc(1, sizeof(alist_t));
+   b->addr = addr;
+   b->name = strdup(rr->name);
+   b->rr.ttl = rr->ttl;
+@@ -843,6 +614,10 @@ static void store_a(struct context_s *context, mDNSResourceRecord* rr) {
+ 
+ /*---------------------------------------------------------------------------*/
+ static slist_t *create_s(struct in_addr host, char *name, slist_t **list) {
++  int count = 0;
++  for (slist_t *p = *list; p; p = p->next) count++;
++  if (count >= MAX_CACHE_RECORDS) return NULL;
++
+   slist_t *s = calloc(1, sizeof(slist_t));
+   s->name = strdup(name);
+   s->host = host;
+@@ -852,7 +627,7 @@ static slist_t *create_s(struct in_addr host, char *name, slist_t **list) {
+ 
+ 
+ /*---------------------------------------------------------------------------*/
+-static void store_other(struct in_addr host, struct context_s *context, char *message, mDNSResourceRecord* rr) {
++static void store_other(struct in_addr host, struct context_s *context, const char *message, const char *end, mDNSResourceRecord* rr) {
+   slist_t *b = NULL;
+   char *name = NULL;
+   uint32_t now;
+@@ -870,10 +645,13 @@ static void store_other(struct in_addr host, struct context_s *context, char *me
+ 
+ 	// PTR: get service name
+ 	case DNS_RR_TYPE_PTR: {
+-	  mdns_parse_rr_ptr(message, rr->rdata, &name);
++	  int parsed = 0;
++
++	  name = parse_rr_name(message, end, rr->rdata, &parsed);
++	  if (!name) return;
+ 
+ 	  // can't factorize the "for/switch" as name is updated above
+-	  for (b = context->slist; b && (strcmp(b->name, name) || b->host.s_addr != host.s_addr); b = b->next)
++	  for (b = context->slist; b && (strcmp(b->name, name) || b->host.s_addr != host.s_addr); b = b->next);
+ 	  if (!b && rr->ttl) b = create_s(host, name, &context->slist);
+ 
+ 	  if (b) {
+@@ -888,9 +666,15 @@ static void store_other(struct in_addr host, struct context_s *context, char *me
+ 	// SRV: service descriptor ==> get hostname & port
+ 	case DNS_RR_TYPE_SRV: {
+ 	  unsigned short port;
+-	  char *hostname = NULL;
++	  int parsed = 0;
++
++	  // priority and weight are not used
++	  if (rr->rdata_length < 7) return;
++	  memcpy(&port, rr->rdata + 4, 2);
++	  port = ntohs(port);
+ 
+-	  mdns_parse_rr_srv(message, rr->rdata, &hostname, &port);
++	  char *hostname = parse_rr_name(message, end, rr->rdata + 6, &parsed);
++	  if (!hostname) return;
+ 
+ 	  for (b = context->slist; b && (strcmp(b->name, rr->name) || b->host.s_addr != host.s_addr); b = b->next);
+ 	  if (!b && rr->ttl) b = create_s(host, rr->name, &context->slist);
+@@ -917,17 +701,16 @@ static void store_other(struct in_addr host, struct context_s *context, char *me
+ 
+ 	// TXT: get txt content
+ 	case DNS_RR_TYPE_TXT: {
+-	  char *txt = NULL;
+-	  int length = 0;
+-
+-	  mdns_parse_rr_txt(message, rr, &txt, &length);
++	  const char *txt = rr->rdata;
++	  int length = rr->rdata_length;
++	  if (!length) return;
+ 
+ 	  for (b = context->slist; b && (strcmp(b->name, rr->name) || b->host.s_addr != host.s_addr); b = b->next);
+ 	  if (!b && rr->ttl) b = create_s(host, rr->name, &context->slist);
+ 
+ 	  if (b) {
+ 		// update txt
+-		if (!b->txt || memcmp(b->txt, txt, length)) {
++		if (!b->txt || b->txt_length != length || memcmp(b->txt, txt, length)) {
+ 		  NFREE(b->txt);
+ 		  b->txt = malloc(length);
+ 		  b->txt_length = length;
+@@ -938,7 +721,6 @@ static void store_other(struct in_addr host, struct context_s *context, char *me
+ 		b->rr_txt.ttl = rr->ttl;
+ 	  }
+ 
+-	  free(txt);
+ 	  break;
+ 	}
+   }
+@@ -1084,7 +866,7 @@ static mdnssd_service_t *update_cache(struct context_s *context, bool build) {
+ 		// all RRs for service are expired.
+ 		// now we can remove the service
+ 		remove_item((item_t*) s, (item_t**) &context->slist);
+-		NFREE(s);
++		free_s(s);
+ 	} else {
+ 		if (a && now >= a->rr.last + a->rr.ttl) {
+ 			s->addr.s_addr = 0;
+@@ -1124,7 +906,7 @@ static mdnssd_service_t *update_cache(struct context_s *context, bool build) {
+ 	
+ 
+ /*---------------------------------------------------------------------------*/
+-struct mdnssd_handle_s *mdnssd_init(int dbg, struct in_addr host, bool compliant) {
++struct mdnssd_handle_s *mdnssd_init(int dbg, struct in_addr host, struct in_addr peer, bool compliant) {
+   int sock;
+   int res;
+   struct ip_mreq mreq;
+@@ -1145,17 +927,20 @@ struct mdnssd_handle_s *mdnssd_init(int dbg, struct in_addr host, bool compliant
+   param = 32;
+   if (setsockopt(sock, IPPROTO_IP, IP_MULTICAST_TTL, (void*) &param, sizeof(param)) < 0) {
+ 	printf("error setting multicast TTL");
++	closesocket(sock);
+ 	return NULL;
+   }
+ 
+   if (setsockopt(sock, SOL_SOCKET, SO_REUSEADDR, (void*) &enable, sizeof(enable)) < 0) {
+ 	debug("error setting reuseaddr");
++	closesocket(sock);
+ 	return NULL;
+   }
+ 
+   param = 1;
+   if (setsockopt(sock, IPPROTO_IP, IP_MULTICAST_LOOP, (void*) &param, sizeof(param)) < 0) {
+ 	debug("error seeting multicast_loop");
++	closesocket(sock);
+ 	return NULL;
+   }
+ 
+@@ -1190,12 +975,14 @@ struct mdnssd_handle_s *mdnssd_init(int dbg, struct in_addr host, bool compliant
+   res = bind(sock, (struct sockaddr *) &addr, addrlen);
+   if (res < 0) {
+ 	debug("error binding socket");
++	closesocket(sock);
+ 	return NULL;
+   }
+ 
+   // set outgoing interface for multicast (optiona)
+   if (setsockopt (sock, IPPROTO_IP, IP_MULTICAST_IF, (void*) &host.s_addr, sizeof(host.s_addr)) < 0)  {
+ 	debug("bound to if failed");
++	closesocket(sock);
+ 	return NULL;
+   }
+  
+@@ -1206,11 +993,13 @@ struct mdnssd_handle_s *mdnssd_init(int dbg, struct in_addr host, bool compliant
+ 
+   if(setsockopt(sock, IPPROTO_IP, IP_ADD_MEMBERSHIP, (void*) &mreq, sizeof(mreq)) < 0) {
+ 	debug("setsockopt failed");
++	closesocket(sock);
+ 	return NULL;
+   }
+ 
+   handle = calloc(1, sizeof(mdnssd_handle_t));
+   handle->sock = sock;
++  handle->peer = peer;
+   handle->state = MDNS_IDLE;
+ 
+   return handle;
+@@ -1226,16 +1015,18 @@ void mdnssd_control(struct mdnssd_handle_s *handle, mdnssd_control_e request) {
+ }
+ 
+ 
++/*---------------------------------------------------------------------------*/
++void mdnssd_stop(struct mdnssd_handle_s *handle) {
++	if (handle) atomic_store(&handle->stop, true);
++}
++
++
+ /*---------------------------------------------------------------------------*/
+ void mdnssd_close(struct mdnssd_handle_s *handle) {
+ 	if (!handle) return;
+-	// query is not running, clear here, otherwise the query will self-clear
+-	if (handle->state == MDNS_IDLE) {
+-		clear_context(&handle->context);
+-		closesocket(handle->sock);
+-		handle->sock = -1;
+-		free(handle);
+-	} else handle->state = MDNS_IDLE;
++	clear_context(&handle->context);
++	closesocket(handle->sock);
++	free(handle);
+ }
+ 
+ 
+@@ -1272,37 +1063,15 @@ void mdnssd_free_list(mdnssd_service_t* slist) {
+ }
+ 
+ 
+-/*---------------------------------------------------------------------------*/
+-mdnssd_service_t* mdnssd_get_list(struct mdnssd_handle_s *handle) {
+-  slist_t *s;
+-  mdnssd_service_t *services = NULL, *p;
+-
+-  for (s = handle->context.slist; s; s = s->next) {
+-	if (is_complete(s)) {
+-		p = malloc(sizeof(mdnssd_service_t));
+-		p->name = strdup(s->name);
+-		p->hostname = strdup(s->hostname);
+-		p->addr = s->addr;
+-		p->port = s->port;
+-		p->expired = false;
+-		mdns_parse_txt(s->txt, s->txt_length, p);
+-		insert_item((item_t*) s, (item_t**) &services);
+-	}
+-  }
+-
+-  return services;
+-}
+-
+-
+ /*---------------------------------------------------------------------------*/
+ bool mdnssd_query(struct mdnssd_handle_s *handle, const char* query, bool unicast, int runtime, mdns_callback_t *callback, void *cookie) {
+   struct sockaddr_in addr;
+   socklen_t addrlen;
+-  int res, parsed;
++  int res;
+   char* recvdata;
+   fd_set active_fd_set, read_fd_set, except_fd_set;
+   mdnssd_service_t *slist;
+-  uint32_t now, last = 0;;
++  uint32_t now, last = 0, updated = 0;
+   bool stop = false, rc = true;
+   
+   if (!handle || handle->sock < 0) return false;
+@@ -1326,7 +1095,7 @@ bool mdnssd_query(struct mdnssd_handle_s *handle, const char* query, bool unicas
+   handle->state = MDNS_RUNNING;
+   uint32_t wake = gettime();
+   
+-  while (1) {
++  while (!atomic_load(&handle->stop)) {
+ 	struct timeval sel_time = {0, 50*1000};
+ 
+ 	now = gettime();
+@@ -1347,7 +1116,7 @@ bool mdnssd_query(struct mdnssd_handle_s *handle, const char* query, bool unicas
+ 	res = select(handle->sock + 1, &read_fd_set, NULL, &except_fd_set, &sel_time);
+ 
+ 	// finishing or suspending query
+-	if (handle->state == MDNS_IDLE || handle->control == MDNS_SUSPEND || (runtime && now > runtime)) break;
++	if (atomic_load(&handle->stop) || handle->control == MDNS_SUSPEND || (runtime && now > runtime)) break;
+ 
+ 	// just clear list
+ 	if (handle->control == MDNS_RESET) {
+@@ -1357,13 +1126,15 @@ bool mdnssd_query(struct mdnssd_handle_s *handle, const char* query, bool unicas
+ 	}
+ 
+ 	if (res < 0) {
++	  if (errno == EINTR) continue;
+ 	  rc = false;
+ 	  debug("Select error\n");
+ 	  break;
+ 	}
+ 
+-	if (res == 0) continue;
++	bool received = false;
+ 
++	if (res > 0) {
+ 	if(FD_ISSET(handle->sock, &except_fd_set)) {
+ 	  rc = false;
+ 	  debug("exception on socket");
+@@ -1376,33 +1147,19 @@ bool mdnssd_query(struct mdnssd_handle_s *handle, const char* query, bool unicas
+ 	addrlen = sizeof(addr);
+ 	res = recvfrom(handle->sock, recvdata, DNS_BUFFER_SIZE, 0, (struct sockaddr *) &addr, &addrlen);
+ 
+-	if (res < 0) {
+-	  rc = false;
+-	  debug("error receiving");
+-	  break;
+-	} else if (res == 0) {
+-	  rc = false;
+-	  debug("unknown error"); // TODO for TCP means connection closed, but for UDP?
++	// one bad datagram does not end the search. Answers from anybody else than
++	// the peer are dropped before they are parsed
++	if (res > 0 && addr.sin_family == AF_INET && addr.sin_addr.s_addr == handle->peer.s_addr) {
++	  debug("Received %u bytes from %s\n", res, inet_ntoa(addr.sin_addr));
++	  received = true;
++	  // a datagram is one message
++	  mdns_parse_message_net(addr.sin_addr, &handle->context, recvdata, res);
++	}
+ 	}
+ 
+-	debug("Received %u bytes from %s\n", res, inet_ntoa(addr.sin_addr));
+-
+-	parsed = 0;
+-	debug("Attempting to parse received data\n");
+-
+-	// loop through received data
+-	do {
+-	  int resp;
+-	  mDNSMessage msg;
+-
+-	  resp = mdns_parse_message_net(addr.sin_addr, &handle->context, recvdata+parsed, res, &msg);
+-
+-	  // if nothing else is parsable, stop parsing
+-	  if (resp <= 0) break;
+-
+-	  parsed += resp;
+-	  debug("--Parsed %u bytes of %u received bytes\n", parsed, res);
+-	} while(parsed < res); // while there is still something to parse
++	// records expire even when nothing is received
++	if (!received && updated == now) continue;
++	updated = now;
+ 
+ 	// build response list for requestor
+ 	slist = update_cache(&handle->context, callback != NULL);
+@@ -1412,23 +1169,16 @@ bool mdnssd_query(struct mdnssd_handle_s *handle, const char* query, bool unicas
+ 	update_wake(&handle->context, &wake, now);
+ 
+ 	// use callback if set 
+-	if (callback && !(*callback)(slist, cookie, &stop) && slist) mdnssd_free_list(slist);
++	if (callback && slist && !(*callback)(slist, cookie, &stop)) mdnssd_free_list(slist);
+ 
+ 	if (stop) break;
+   }
+ 
+   free(recvdata);
+ 
+-  // this is request for stop, we have to clean by ourselves
+-  if (handle->state == MDNS_IDLE) {
+-	  clear_context(&handle->context);
+-	  closesocket(handle->sock);
+-	  handle->sock = -1;
+-	  free(handle);
+-  } else {
+-	  handle->control = MDNS_NONE;
+-	  handle->state = MDNS_IDLE;
+-  }
++  // the owner releases the handle, see mdnssd_stop()
++  handle->control = MDNS_NONE;
++  handle->state = MDNS_IDLE;
+ 
+   return rc;
+ }
+diff --git a/mdnssd.h b/mdnssd.h
+index 5fecd6c..e5d66a5 100644
+--- a/mdnssd.h
++++ b/mdnssd.h
+@@ -42,8 +42,10 @@ typedef bool mdns_callback_t(mdnssd_service_t *services, void *cookie, bool *sto
+ 
+ bool 					mdnssd_query(struct mdnssd_handle_s *handle, const char* query_arg, bool unicast,
+ 								   int runtime, mdns_callback_t *callback, void *cookie);
+-struct mdnssd_handle_s*	mdnssd_init(int dbg, struct in_addr host, bool compliant);
++struct mdnssd_handle_s*	mdnssd_init(int dbg, struct in_addr host, struct in_addr peer, bool compliant);
+ void 					mdnssd_control(struct mdnssd_handle_s *handle, mdnssd_control_e request);
++// ends a running query. The handle stays valid: once the thread that runs the
++// query has returned, and only then, release it with mdnssd_close()
++void 					mdnssd_stop(struct mdnssd_handle_s *handle);
+ void 					mdnssd_close(struct mdnssd_handle_s *handle);
+ void 					mdnssd_free_list(mdnssd_service_t *slist);
+-mdnssd_service_t* 		mdnssd_get_list(struct mdnssd_handle_s *handle);

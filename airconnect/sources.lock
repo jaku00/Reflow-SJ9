@@ -1,0 +1,15 @@
+# name repository commit paths...
+# Exact commits of AirConnect 1.12.8 (b24bc9d) and of its submodules, except for pupnp
+# (upstream 22.5.0 instead of the 1.14.16 fork) and nanopb (0.4.9.3).
+# Only the listed paths are checked out: every wrapper repository also carries
+# prebuilt libraries in targets/ and AirConnect a release archive. None is used.
+airconnect https://github.com/philippe44/AirConnect b24bc9da526f48fa1a7a60e6b3af3b97fe34d0a5 /LICENSE /aircast/src/ /airupnp/src/ /common/metadata.h
+crosstools https://github.com/philippe44/crosstools 80d9970f542800104b106a5ac3fb650fa18b6f97 /LICENSE /src/
+dmap-parser https://github.com/philippe44/dmap-parser 2f8ee61e2427a177beea919d72dde8931084fe51 /LICENSE /dmap_parser.c /dmap_parser.h
+libcodecs https://github.com/philippe44/libcodecs 0271a24443658518264f1caac368d60accf1072c /LICENSE /addons/
+libpupnp https://github.com/philippe44/libpupnp 11a9750e2fa6da392345fcc8868b307444e13341 /LICENSE /addons/
+libraop https://github.com/philippe44/libraop 3f3cda56d0c0293678009af8fc331c4eb0cee445 /LICENSE.txt /src/
+mdnssd https://github.com/philippe44/mdnssd 16402f3293b8bf09b8274ba7188202953d8e4f40 /mdnssd.c /mdnssd.h /mdnssd-core.h
+mdnssvc https://github.com/philippe44/mdnssvc 314b5d80e36d7becc797f3000a713c8a56444145 /LICENSE.txt /mdns.c /mdns.h /mdnsd.c /mdnssvc.h
+nanopb https://github.com/nanopb/nanopb 93550bb52a6216a7396d0a168a42b3a88223d811 /LICENSE.txt /pb.h /pb_common.c /pb_common.h /pb_decode.c /pb_decode.h /pb_encode.c /pb_encode.h
+pupnp https://github.com/pupnp/pupnp 991f753dd77d3aae750bd8df87dc95586aaf4f54 /COPYING /CMakeLists.txt /libupnp.pc.in /*.cmake.in /cmake/ /ixml/ /upnp/ /samples/

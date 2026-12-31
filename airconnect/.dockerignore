@@ -1,0 +1,14 @@
+**
+!Dockerfile
+!sources.lock
+!entrypoint.sh
+!build/
+!build/*.sh
+!patches/
+!patches/*.patch
+!src/
+!src/*.c
+!src/*.h
+!tests/
+!tests/Dockerfile.sanitize
+!tests/*.c

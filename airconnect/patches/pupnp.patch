@@ -1,0 +1,25 @@
+diff --git a/upnp/src/ssdp/ssdp_server.c b/upnp/src/ssdp/ssdp_server.c
+index eae576b..7a87f1e 100644
+--- a/upnp/src/ssdp/ssdp_server.c
++++ b/upnp/src/ssdp/ssdp_server.c
+@@ -38,6 +38,7 @@
+  * \file
+  */
+ 
++#include "bridge_policy.h"
+ #include "UpnpGlobal.h"
+ #include "UpnpInet.h"
+ #include "config.h"
+@@ -926,6 +927,12 @@ int readFromSSDPSocket(SOCKET socket)
+ 		0,
+ 		(struct sockaddr *)&__ss,
+ 		&socklen);
++	/* other hosts do not reach the parser */
++	if (byteReceived > 0 &&
++		(__ss.ss_family != AF_INET ||
++			!bridge_speaker_allowed(
++				((struct sockaddr_in *)&__ss)->sin_addr)))
++		byteReceived = 0;
+ 	if (byteReceived > 0) {
+ 		requestBuf[byteReceived] = '\0';
+ 		switch (__ss.ss_family) {
