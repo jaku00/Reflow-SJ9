@@ -5,11 +5,12 @@ import json
 import logging
 import mimetypes
 import os
+import re
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
 from .. import __version__, protocol as p
-from . import directory, favorites
+from . import cast, directory, favorites
 from .ma_streams import allowed_stream, valid_origin
 from .nowplaying import Playing
 from .relay import DOMAIN, NEVER_REQUESTED, Relay, StreamError, destination
@@ -58,7 +59,8 @@ def validate_command(action, value):
             raise ValueError("Invalid stream URL") from None
         if url.scheme not in ("http", "https") or not url.hostname or url.username is not None or url.password is not None:
             raise ValueError("Use a direct HTTP(S) audio URL without embedded credentials")
-    elif action in ("volume_up", "volume_down", "play", "pause", "stop", "next", "previous", "refresh"):
+    elif action in ("volume_up", "volume_down", "play", "pause", "stop", "next", "previous", "refresh",
+                    "cast_status", "cast_play", "cast_pause", "cast_previous", "cast_next"):
         if value is not None:
             raise ValueError("This action takes no value")
     else:
@@ -77,6 +79,10 @@ class HttpServer:
         self._events_count = 0
         self.favorites_path = Path("/data/favorites.ini")
         self._favorites_lock = asyncio.Lock()
+        self.cast_pin = os.getenv("MUSICFLOW_CAST_SHA256", "").strip().lower()
+        if self.cast_pin and not re.fullmatch("[0-9a-f]{64}", self.cast_pin):
+            raise ValueError("Invalid MUSICFLOW_CAST_SHA256")
+        self._cast_lock = asyncio.Lock()
         self.ma_origin = os.getenv("MUSICFLOW_MA_ORIGIN", "").strip().removesuffix("/")
         if self.ma_origin and not valid_origin(self.ma_origin):
             raise ValueError("MUSICFLOW_MA_ORIGIN must be http://private-IPv4:port")
@@ -352,6 +358,7 @@ class HttpServer:
             return await self._send(writer, 200, [s.state for s in m.speakers.values()])
         if path == "/api/meta" and method == "GET":
             return await self._send(writer, 200, {"functions": FUNCTION_LABELS, "eq_presets": p.EQ_PRESETS,
+                "spotify_cast": bool(self.cast_pin),
                 "eq_max": {"bass": p.EQ_BASS_MAX, "treble": p.EQ_TREBLE_MAX, "balance": p.EQ_BALANCE_MAX}})
         if path == "/api/scan" and method == "POST":
             if getattr(m, "_scan_lock", None) is not None and m._scan_lock.locked():
@@ -371,10 +378,22 @@ class HttpServer:
                 if not isinstance(payload, dict) or set(payload) - {"value"} - extra:
                     raise ValueError("Expected JSON object with value")
                 value = validate_command(parts[4], payload.get("value"))
+                if parts[4].startswith("cast_"):
+                    state = spk.state
+                    if (not self.cast_pin or not state.get("online") or spk.host != m.target[0]
+                            or state.get("function") != 14 or state.get("play", {}).get("app") != "Spotify"):
+                        return await self._send(writer, 409, {"error": "Spotify Cast is unavailable"})
+                    if self._cast_lock.locked():
+                        return await self._send(writer, 429, {"error": "Cast request in progress"})
+                    async with self._cast_lock:
+                        result = await cast.control(m.target[0], self.cast_pin, parts[4][5:])
+                    return await self._send(writer, 200, result)
                 name = payload.get("name")
                 if name is not None:
                     favorites.validate_name(name)
                 await asyncio.wait_for(self._command(spk, parts[4], value, name), 20)
+            except cast.CastError as e:
+                return await self._send(writer, 502, {"error": str(e)})
             except StreamError as e:
                 return await self._send(writer, 502, {"error": str(e), "code": e.code})
             except (ValueError, TypeError, AttributeError) as e:

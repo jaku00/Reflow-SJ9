@@ -68,6 +68,12 @@ Favorites use an INI file, so later builds remove SQLite. Python's optional `_sq
 
 The gateway writes favorites.ini, its backup and temporary files under /data as UID 10001. Use an isolated directory. Prepare the dedicated folder on the host as described in [the installation guide](README.md#single-container-setup). The Compose service runs as 10001:10001 without a privileged helper. Never point it at a shared folder containing other data. The HTTP API allows every trusted LAN client to read, edit and delete these entries, including URL query strings. Use public stream URLs only. Backups contain the same information. Saving a station never changes the relay allowlist or sends a command to the speaker.
 
+## Optional Spotify Cast controls
+
+Disabled without a configured SHA-256 pin. A private, trusted first observation of the SJ9 certificate is required. The receiver uses a device certificate, so the client checks the exact leaf certificate hash before sending Cast messages instead of using public CA validation. First contact cannot establish identity on an untrusted LAN. A changed certificate fails closed.
+
+Only the configured speaker on TCP 8009 is contacted. The gateway checks both the Music Flow input and the active Cast receiver app before controlling an existing media session. The five JSON POST actions (`cast_status`, `cast_pause`, `cast_play`, `cast_next`, `cast_previous`) accept no parameters and share normal Host, Origin and subnet checks. Any authorized LAN client can operate that session. No launch, media loading, arbitrary Cast messages, account credentials or Cast volume changes are supported. The API returns available controls only. It does not expose raw Cast replies.
+
 ## Optional Home Assistant integration
 
 The HACS component uses the configured local IPv4 gateway only. It follows no HTTP redirects and never fetches station audio. It reads station URLs in memory to request relay playback, with no arbitrary URL playback service or station editor. Station names and controls are visible to Home Assistant users with access to the entities. Keep the gateway and Home Assistant on a trusted network and restrict access to playback controls.

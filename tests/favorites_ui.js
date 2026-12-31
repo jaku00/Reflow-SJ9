@@ -36,7 +36,7 @@ const context = { $, URL, api, document: {createElement: element},
   confirm: () => allow };
 vm.runInNewContext(src.slice(src.indexOf("const radioCard"), src.indexOf('$("scan").onclick')), context);
 function playback(s) {
-  const ui = {s, $, nomSource: () => "Network", nowPlaying: null, describeNow: () => ({radio: false})};
+  const ui = {s, $, showCast() {}, nomSource: () => "Network", nowPlaying: null, describeNow: () => ({radio: false})};
   vm.runInNewContext(src.slice(src.indexOf("// lecture"), src.indexOf('const poch =')), ui);
   return $("subtitle").textContent;
 }
@@ -155,6 +155,23 @@ async function test() {
   assert.equal($("playpause").disabled, true);
   assert.equal($("stop-row").hidden, true);
   assert.equal($("spotify-controls").hidden, false);
+  const requests = [];
+  const remote = {$, meta: {spotify_cast: true}, api: async path => {
+    requests.push(path);
+    return {controls: path.endsWith("pause") ? ["play"] : ["pause", "next"]};
+  }};
+  vm.runInNewContext(src.slice(src.indexOf("let castKey"), src.indexOf("function renderEnceintes")), remote);
+  await remote.showCast({id: "demo", ...cast}, true);
+  assert.equal($("cast-pause").hidden, false);
+  assert.equal($("cast-previous").hidden, true);
+  await $("cast-pause").onclick();
+  assert.equal($("cast-play").hidden, false);
+  assert.equal($("cast-next").hidden, true);
+  assert.deepEqual(requests, ["speakers/demo/cast_status", "speakers/demo/cast_pause"]);
+  remote.api = async () => { throw Error("Session ended"); };
+  await $("cast-play").onclick();
+  assert.equal($("cast-error").textContent, "Session ended");
+  assert.equal($("cast-transport").hidden, true);
   const events = {};
   const disconnected = { EventSource: function() { return events; }, speakers: new Map([["demo", cast]]),
     current: "demo", clearTimeout() {}, setTimeout(fn) { fn(); }, bulle() {},

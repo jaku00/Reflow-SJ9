@@ -109,8 +109,18 @@
       <p class="discret petit diagnostic" id="transfer-status" role="status" hidden></p>
       <p class="petit diagnostic erreur" id="playback-error" role="alert" hidden></p>
       <div id="spotify-controls" hidden>
-        <a class="bouton" href="https://open.spotify.com/" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">Open Spotify ↗</a>
-        <span class="petit discret">Use Spotify to pause, resume or skip.</span>
+        <div class="transport" id="cast-transport" hidden>
+          <button class="bouton-rond grand-rond" id="cast-previous" aria-label="Previous Spotify track" hidden><svg><use href="#i-prev"/></svg></button>
+          <button class="bouton-lecture" id="cast-play" aria-label="Resume Spotify" hidden><svg><use href="#i-play"/></svg></button>
+          <button class="bouton-lecture" id="cast-pause" aria-label="Pause Spotify" hidden><svg><use href="#i-pause"/></svg></button>
+          <button class="bouton-rond grand-rond" id="cast-next" aria-label="Next Spotify track" hidden><svg><use href="#i-next"/></svg></button>
+        </div>
+        <span id="cast-error" role="alert" class="petit erreur" hidden></span>
+        <button id="cast-retry" class="bouton" hidden>Check Cast again</button>
+        <div id="cast-fallback">
+          <a class="bouton" href="https://open.spotify.com/" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">Open Spotify ↗</a>
+          <span class="petit discret">Use Spotify to pause, resume or skip.</span>
+        </div>
       </div>
       <div class="transport" id="transport">
         <button class="bouton-rond grand-rond" data-act="previous" aria-label="Previous"><svg><use href="#i-prev"/></svg></button>

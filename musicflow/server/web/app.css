@@ -77,7 +77,9 @@ code { font-size: 12.5px; }
   content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #1ed760;
 }
 #spotify-header strong::before { width: 14px; height: 14px; margin-right: 8px; }
-#spotify-controls { display: grid; justify-items: center; text-align: center; gap: 9px; }
+#spotify-controls, #cast-fallback { display: grid; justify-items: center; text-align: center; gap: 9px; }
+#cast-transport .bouton-lecture { background: #1ed760; color: #06160d; }
+#cast-transport button:disabled { opacity: .55; cursor: wait; }
 #spotify-controls a { background: #1ed760; color: #06160d; text-decoration: none; padding: 11px 24px; }
 #spotify-controls a:hover { background: #49e481; }
 #functions .spotify-source:disabled {

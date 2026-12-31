@@ -316,6 +316,48 @@ const nomSource = (f) => meta.functions[f] || "Source " + f;
 const signe = (n) => (n > 0 ? "+" : "") + n;
 const nb = (x) => (window.reflowTheme && window.reflowTheme.nb ? window.reflowTheme.nb(x) : String(x));
 
+let castKey = "", castBusy = false;
+const castActions = ["previous", "play", "pause", "next"];
+function showCast(s, active) {
+  const key = active && meta.spotify_cast
+    ? JSON.stringify([s.id, s.play.state, s.play.title, s.play.artist]) : "";
+  if (key === castKey) return;
+  castKey = key;
+  if (!castBusy) return checkCast();
+}
+async function checkCast(action = "status") {
+  if (castBusy) return;
+  const key = castKey;
+  const status = action === "status";
+  $("cast-error").hidden = $("cast-retry").hidden = true;
+  if (status) $("cast-transport").hidden = true;
+  $("cast-fallback").hidden = !!key;
+  if (!key) return;
+  castBusy = true;
+  for (const name of castActions) $("cast-" + name).disabled = true;
+  try {
+    const id = JSON.parse(key)[0];
+    const {controls} = await api(`speakers/${encodeURIComponent(id)}/cast_${action}`, {});
+    if (key !== castKey) return;
+    for (const name of castActions) {
+      const button = $("cast-" + name);
+      button.hidden = !controls.includes(name);
+      button.disabled = button.hidden;
+      button.onclick = () => checkCast(name);
+    }
+    $("cast-transport").hidden = !controls.length;
+    $("cast-retry").hidden = $("cast-fallback").hidden = !!controls.length;
+  } catch (e) {
+    $("cast-transport").hidden = true;
+    $("cast-error").textContent = e.message;
+    $("cast-error").hidden = $("cast-retry").hidden = $("cast-fallback").hidden = false;
+  } finally {
+    castBusy = false;
+    $("cast-retry").onclick = () => checkCast();
+    if (key !== castKey) checkCast(); // refresh capabilities, never repeat a command
+  }
+}
+
 function renderEnceintes() {
   const nav = $("speakers");
   const liste = [...speakers.values()];
@@ -359,6 +401,7 @@ function render() {
   $("transport").hidden = $("stop-row").hidden = castSession;
   $("playpause").disabled = castSession || !s.online; // also blocks the Space shortcut
   $("spotify-controls").hidden = !spotify;
+  showCast(s, spotify);
   $("spotify-status").hidden = !spotify;
   const seconds = play.duration;
   const duration = Number.isSafeInteger(seconds) && seconds > 0 && seconds < 86400
