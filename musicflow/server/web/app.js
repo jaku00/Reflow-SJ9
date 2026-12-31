@@ -316,18 +316,35 @@ const nomSource = (f) => meta.functions[f] || "Source " + f;
 const signe = (n) => (n > 0 ? "+" : "") + n;
 const nb = (x) => (window.reflowTheme && window.reflowTheme.nb ? window.reflowTheme.nb(x) : String(x));
 
-let castKey = "", castBusy = false;
+let castKey = "", castBusy = false, castGeneration = 0;
 const castActions = ["previous", "play", "pause", "next"];
 function showCast(s, active) {
   const key = active && meta.spotify_cast
     ? JSON.stringify([s.id, s.play.state, s.play.title, s.play.artist]) : "";
   if (key === castKey) return;
   castKey = key;
+  castGeneration++;
   if (!castBusy) return checkCast();
+}
+async function castRequest(path, status, generation) {
+  // Several dashboards receive the same speaker event at once. Stagger reads,
+  // but never send a transport command twice, even if its reply was lost.
+  const delays = [250, 500, 1000, 2000, 4000];
+  for (const delay of delays) {
+    try {
+      return await api(path, {});
+    } catch (e) {
+      if (!status || e.status !== 429 || generation !== castGeneration) throw e;
+      await new Promise(resolve => setTimeout(resolve, delay + Math.random() * 150));
+      if (generation !== castGeneration) return;
+    }
+  }
+  return api(path, {});
 }
 async function checkCast(action = "status") {
   if (castBusy) return;
   const key = castKey;
+  const generation = castGeneration;
   const status = action === "status";
   $("cast-error").hidden = $("cast-retry").hidden = true;
   if (status) $("cast-transport").hidden = true;
@@ -337,8 +354,9 @@ async function checkCast(action = "status") {
   for (const name of castActions) $("cast-" + name).disabled = true;
   try {
     const id = JSON.parse(key)[0];
-    const {controls} = await api(`speakers/${encodeURIComponent(id)}/cast_${action}`, {});
-    if (key !== castKey) return;
+    const result = await castRequest(`speakers/${encodeURIComponent(id)}/cast_${action}`, status, generation);
+    if (generation !== castGeneration) return;
+    const {controls} = result;
     for (const name of castActions) {
       const button = $("cast-" + name);
       button.hidden = !controls.includes(name);
@@ -348,13 +366,14 @@ async function checkCast(action = "status") {
     $("cast-transport").hidden = !controls.length;
     $("cast-retry").hidden = $("cast-fallback").hidden = !!controls.length;
   } catch (e) {
+    if (generation !== castGeneration) return;
     $("cast-transport").hidden = true;
     $("cast-error").textContent = e.message;
     $("cast-error").hidden = $("cast-retry").hidden = $("cast-fallback").hidden = false;
   } finally {
     castBusy = false;
     $("cast-retry").onclick = () => checkCast();
-    if (key !== castKey) checkCast(); // refresh capabilities, never repeat a command
+    if (generation !== castGeneration) return checkCast(); // only refresh capabilities
   }
 }
 

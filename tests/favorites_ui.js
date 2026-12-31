@@ -142,7 +142,90 @@ function nowPlayingCard() {
   for (const [name, letters] of [["YleX", "Y"], ["Raadio 2", "R2"], ["öö-äär fm", "ÖÄ"], ["...", ""]]) assert.equal(ui.initials(name), letters);
   assert(!/lossless|\bHD\b/i.test(src.slice(start, end)));
 }
+function dashboard(api, wait = fn => fn()) {
+  const elements = {};
+  const ui = {api, meta: {spotify_cast: true}, setTimeout: wait, $: id => {
+    assert(html.includes('id="' + id + '"'));
+    return elements[id] ||= element();
+  }};
+  vm.runInNewContext(src.slice(src.indexOf("let castKey"), src.indexOf("function renderEnceintes")), ui);
+  return ui;
+}
+
+async function concurrentCast() {
+  const speaker = {id: "demo", play: {state: "playing", title: "Test"}};
+  let busy = false, conflicts = 0;
+  const actions = [];
+  const request = async path => {
+    const action = path.split("cast_")[1];
+    if (busy) {
+      conflicts++;
+      throw Object.assign(Error("Cast request in progress"), {status: 429});
+    }
+    busy = true;
+    if (action !== "status") actions.push(action);
+    await new Promise(resolve => setImmediate(resolve));
+    busy = false;
+    return {controls: [speaker.play.state === "playing" ? "pause" : "play"]};
+  };
+  const tabs = [dashboard(request, setImmediate), dashboard(request, setImmediate)];
+  for (const [state, button] of [["playing", "pause"], ["paused", "play"], ["playing", "pause"]]) {
+    speaker.play.state = state;
+    await Promise.all(tabs.map(tab => tab.showCast(speaker, true)));
+    for (const tab of tabs) {
+      assert.equal(tab.$("cast-error").hidden, true);
+      assert.equal(tab.$("cast-transport").hidden, false);
+      assert.equal(tab.$("cast-" + button).disabled, false);
+    }
+    if (actions.length < 2) await tabs[0].$("cast-" + button).onclick();
+  }
+  assert(conflicts >= 3);
+  assert.deepEqual(actions, ["pause", "play"]);
+
+  const conflict = Object.assign(Error("Busy"), {status: 429});
+  let calls = 0;
+  const persistent = dashboard(async () => { calls++; throw conflict; });
+  await persistent.showCast(speaker, true);
+  assert.equal(calls, 6);
+  assert.equal(persistent.$("cast-error").textContent, "Busy");
+  assert.equal(persistent.$("cast-retry").hidden, false);
+
+  for (const action of ["play", "pause", "previous", "next"]) {
+    const sent = [];
+    const tab = dashboard(async path => {
+      if (path.endsWith("_status")) return {controls: [action]};
+      sent.push(path);
+      throw conflict;
+    });
+    await tab.showCast(speaker, true);
+    await tab.$("cast-" + action).onclick();
+    assert.deepEqual(sent, ["speakers/demo/cast_" + action]);
+    assert.equal(tab.$("cast-error").hidden, false);
+  }
+  const mismatch = dashboard(async () => {
+    throw Object.assign(Error("Cast certificate mismatch"), {status: 502});
+  }, () => assert.fail("Certificate errors must not be retried"));
+  await mismatch.showCast(speaker, true);
+  assert.equal(mismatch.$("cast-error").textContent, "Cast certificate mismatch");
+
+  // Return to the same song after leaving Cast while a retry is sleeping.
+  let resume, reads = 0;
+  const stale = dashboard(async () => {
+    if (++reads === 1) throw conflict;
+    return {controls: ["pause"]};
+  }, fn => { resume = fn; });
+  const pending = stale.showCast(speaker, true);
+  await new Promise(resolve => setImmediate(resolve));
+  stale.showCast(speaker, false);
+  stale.showCast(speaker, true);
+  resume();
+  await pending;
+  assert.equal(reads, 2);
+  assert.equal(stale.$("cast-pause").disabled, false);
+}
+
 async function test() {
+  await concurrentCast();
   nowPlayingCard();
   await diagnostics();
   const cast = {online: true, function: 14, play: {app: "Spotify", state: "playing",
