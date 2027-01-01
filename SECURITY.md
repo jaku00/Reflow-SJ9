@@ -96,3 +96,7 @@ MUSICFLOW_MA_ORIGIN opts into one private HTTP IPv4 address and explicit port. T
 
 ## Radio directory
 Live directory searches contact de1.api.radio-browser.info or at1.api.radio-browser.info over HTTPS with name and country. Optional GitHub searches fetch only a fixed repository path at raw.githubusercontent.com using a validated two-letter country code. Names are filtered locally in that mode. Both providers see the public egress IP. No redirects, cookies or automatic station probes. One search at a time with a two-second minimum interval, five seconds per request, 256 KiB for live results or 4 MiB for country playlists. Treat results as untrusted. Direct playback delegates networking to the speaker and bypasses gateway relay protections.
+
+### Optional Android art
+
+MUSICFLOW_ARTWORK defaults off. Enabling it allows trusted LAN clients to submit public catalog labels to POST /api/artwork. The gateway contacts Apple, Wikipedia and Radio Browser. Station favicon hosts are directory supplied and untrusted. Only direct HTTPS on 443 with checked public IPv4 addresses is used. No redirects, client-supplied image URLs, speaker URLs or cookies are forwarded. The gateway limits concurrent lookups to two and starts to 30 per minute, checks MIME, signatures and dimensions, and caps each image at 256 KiB. Android performs the final decode. Results stay in a bounded memory cache. Do not put sensitive information in labels.

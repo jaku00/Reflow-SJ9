@@ -2,7 +2,7 @@
 # Replace the example LAN addresses in your private copy.
 services:
   reflow:
-    image: ghcr.io/jaku00/reflow-sj9:1.7.1
+    image: ghcr.io/jaku00/reflow-sj9:1.8.0
     container_name: reflow-sj9
     network_mode: host
     restart: unless-stopped
@@ -15,6 +15,7 @@ services:
       - no-new-privileges:true
     mem_limit: 128m
     environment:
+      MUSICFLOW_ARTWORK: "false"
       MUSICFLOW_HOST: "192.0.2.10"
       MUSICFLOW_PORT: "8085"
       MUSICFLOW_SPEAKER: "192.0.2.29"

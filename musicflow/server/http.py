@@ -10,7 +10,7 @@ from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
 from .. import __version__, protocol as p
-from . import cast, directory, favorites
+from . import artwork, cast, directory, favorites
 from .ma_streams import allowed_stream, valid_origin
 from .nowplaying import Playing
 from .relay import DOMAIN, NEVER_REQUESTED, Relay, StreamError, destination
@@ -86,6 +86,7 @@ class HttpServer:
         self.ma_origin = os.getenv("MUSICFLOW_MA_ORIGIN", "").strip().removesuffix("/")
         if self.ma_origin and not valid_origin(self.ma_origin):
             raise ValueError("MUSICFLOW_MA_ORIGIN must be http://private-IPv4:port")
+        self.artwork = artwork.Artwork() if os.getenv("MUSICFLOW_ARTWORK") == "true" else None
         self._search_lock = asyncio.Lock()
         self._next_search = 0
         self._watch = None
@@ -325,6 +326,16 @@ class HttpServer:
 
     async def _route(self, method, path, body, writer):
         m = self.manager
+        if path == "/api/artwork":
+            if method != "POST":
+                return await self._send(writer, 405, {"error": "Use POST"})
+            if self.artwork is None:
+                return await self._send(writer, 404, {"error": "Artwork disabled"})
+            try:
+                key = artwork.parameters(body)
+            except (ValueError, RecursionError):
+                return await self._send(writer, 400, {"error": "Invalid artwork labels"})
+            return await self._send(writer, 200, {"image": await self.artwork.resolve(key)})
         if path in ("/api/radio/search", "/api/radio/github"):
             if method != "POST":
                 return await self._send(writer, 405, {"error": "Use POST"})
@@ -350,7 +361,7 @@ class HttpServer:
             return await self._events(writer)
         if path == "/api/info" and method == "GET":
             return await self._send(writer, 200, {"name": "Reflow Local", "version": __version__,
-                "music_assistant_relay": bool(self.ma_origin),
+                "artwork": self.artwork is not None, "music_assistant_relay": bool(self.ma_origin),
                 "airplay": False, "relay_enabled": self.relay_hosts is None or bool(self.relay_hosts),
                 "relay": self.relay.info() if self.relay else {"active": False, "state": "stopped"},
                 "now_playing": self.playing.info() if self.playing else None})

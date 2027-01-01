@@ -1,6 +1,6 @@
 # Roadmap
 
-## Phase 1 — Local gateway (shipped through v1.7.1)
+## Phase 1 — Local gateway (shipped through v1.8.0)
 
 - One Docker gateway controls a fixed SJ9 on the trusted LAN. Keep port 8085 local. See [setup](README.md) and [security boundaries](SECURITY.md).
 - Radio Browser and GitHub playlists provide discovery. Shared favorites live in the mounted data folder as `favorites.ini`. The gateway validates public relay destinations and handles MP3, AAC and AAC+.
