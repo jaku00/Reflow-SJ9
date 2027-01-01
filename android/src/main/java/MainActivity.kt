@@ -148,6 +148,7 @@ private fun Reflow(initialHost: String, initialPort: String, save: (Gateway) -> 
             Text("∞  Reflow",color = Color.White,fontWeight = FontWeight.Bold,fontSize = 22.sp)
             Text("●  SJ9 · $speaker",color = if(current?.online == true) mint else soft)
         }
+        CompositionLocalProvider(LocalGateway provides savedGateway.takeIf { !settings && current?.automaticArt == true }) {
         AnimatedContent(page,Modifier.weight(1f),transitionSpec = {
             (fadeIn(tween(190)) + slideInVertically { it/24 }) togetherWith fadeOut(tween(110))
         },label = "Page") { screen ->
@@ -221,6 +222,7 @@ private fun Reflow(initialHost: String, initialPort: String, save: (Gateway) -> 
                         Glass { SpotifyPanel(savedGateway.spotify,null) }
                 }
             }
+        }
         }
         if (!settings && current?.online == true && savedGateway != null) {
             SoundBar(current, sending || adjusting, if (adjusting) "Checking speaker…" else feedback) { change ->

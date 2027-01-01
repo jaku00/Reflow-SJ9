@@ -65,6 +65,7 @@ private fun storeImage(context: Context, id: String, uri: Uri?) {
 }
 
 private class Library(val generation: Int, val edit: (ArtSlot) -> Unit)
+internal val LocalGateway = staticCompositionLocalOf<Gateway?> { null }
 private val LocalLibrary = staticCompositionLocalOf<Library> { error("Artwork library missing") }
 
 // Keep the picker's target outside the player. The station can change while Photos is open.
@@ -121,14 +122,24 @@ fun ArtworkLibrary(content: @Composable () -> Unit) {
 private fun picture(slot: ArtSlot?, data: String = "", edge: Int = 144): ImageBitmap? {
     val context = LocalContext.current
     val generation = LocalLibrary.current.generation
-    return key(slot?.id,data,generation,edge) {
+    val gateway = LocalGateway.current
+    return key(slot?.id,data,generation,edge,gateway) {
         val bitmap by produceState<ImageBitmap?>(null) {
             value = withContext(Dispatchers.IO) {
                 val local = slot?.let { runCatching {
                     val bytes = imageFile(context,it.id).openRead().use { input -> input.boundedImage(4*1024*1024) }
                     decode(bytes,edge)
                 }.getOrNull() }
-                (local ?: embeddedImage(data)?.let { runCatching { decode(it,edge,true) }.getOrNull() })?.asImageBitmap()
+                val embedded = local ?: embeddedImage(data)?.let {
+                    runCatching { decode(it,edge,true) }.getOrNull()
+                }
+                (embedded ?: if (gateway != null && slot != null) {
+                    try {
+                        gateway.picture(slot)?.let { decode(it,edge,true) }
+                    } catch (cancel: kotlinx.coroutines.CancellationException) {
+                        throw cancel
+                    } catch (_: Exception) { null }
+                } else null)?.asImageBitmap()
             }
         }
         bitmap

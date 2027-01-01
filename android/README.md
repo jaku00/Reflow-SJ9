@@ -1,4 +1,4 @@
-# Reflow Android v0.7.0 preview
+# Reflow Android v0.8.0 preview
 
 Requires Android 17 (API 37) or later. Open this directory as a Gradle project with Gradle 9.6.1, JDK 21, Android SDK 37.0 and Build Tools 37.0.0. Run `gradle testDebugUnitTest lintDebug assembleDebug`. Install `build/outputs/apk/debug/Reflow-debug.apk`. Keep the same local debug keystore for test upgrades.
 
@@ -10,7 +10,7 @@ Open **Radio** to read the existing shared favorites. Tap a station to request g
 
 Tap the cover on Player to choose an album picture. With an artist and title but no album, the picture is specific to the track. Tap the round artist initials to assign a portrait. Tap the square station badge in Radio, discovery review or Player to assign a logo. Tap again to replace or remove a picture. The Android picker grants access to the chosen picture only. Reflow stores a resized copy in private, non-backed-up storage. This never updates favorites.ini. Names are matched case-insensitively on the device. Identically named stations share a logo. Renaming a station changes the lookup name.
 
-Cover priority is a local album or track override, an embedded JPEG/PNG from the gateway, a local station logo, then bundled art. Gateway v1.7.1 does not provide artist portraits or directory logos. It may return an external cover URL instead of image bytes. Reflow ignores external URLs. A future remote artwork proxy would require a separately reviewed gateway release with fixed destinations, no redirects and bounded image validation. No such proxy is enabled here.
+Personal photos take priority, followed by embedded covers and optional gateway pictures. With MUSICFLOW_ARTWORK enabled on gateway 1.8.0, displayed labels may be sent by the gateway to Apple iTunes Search, English Wikipedia and Radio Browser. Image hosts see the gateway IP. The phone only contacts Reflow. Missing matches fall back to station artwork or bundled graphics.
 
 Choose a still picture up to 16 MiB, 8192 pixels per edge and 50 megapixels. Verify on device by selecting a picture, switching sources and returning, reopening the app and removing the picture. Check that the artist and station badges match the current item.
 
@@ -32,7 +32,7 @@ Select a result to inspect the directory, station, country, host, codec and stre
 
 On Player, tap **Open Spotify** to launch the installed Spotify app. Start a playlist there, choose the SJ9 from Devices and return to Reflow. The phone does not supply audio through Reflow. Closing this remote sends no stop command. Radio needs no Spotify account or app.
 
-Reflow detects the Spotify app on Google Cast input 14 and shows reported track, artist, album, duration and playback state. It uses embedded artwork or a local fallback. No Spotify credentials, remote artwork requests or playlist URLs are sent to the radio relay.
+Reflow detects the Spotify app on Google Cast input 14 and shows reported track, artist, album, duration and playback state. It supports optional automatic artwork. No Spotify credentials, remote artwork requests or playlist URLs are sent to the radio relay.
 
 The gateway must have Cast control enabled with the correct speaker certificate pin. Available controls depend on the session. Previous may restart a track. A busy capability check can retry. Transport commands never retry automatically. If a change is unconfirmed, check Spotify before repeating it. **Check Cast again** only reads the supported actions.
 

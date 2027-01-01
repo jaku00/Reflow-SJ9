@@ -1,5 +1,6 @@
 package io.github.jaku00.reflow
 
+import kotlinx.coroutines.sync.withPermit
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
@@ -58,6 +59,14 @@ class Gateway private constructor(val host: String, val port: Int) {
         } finally { c.disconnect() }
     }
 
+    private val slots = kotlinx.coroutines.sync.Semaphore(2)
+
+    suspend fun picture(slot: ArtSlot): ByteArray? = slots.withPermit {
+        val body = JSONObject().put("kind",slot.type.name).put("name",slot.name)
+            .put("artist",slot.artist)
+        embeddedImage(JSONObject(request("artwork",body.toString())).optString("image"))
+    }
+
     fun read() = snapshot { request(it,null) }
     val radio = RadioApi(::request)
     val sound = SoundApi(::read, ::request)
@@ -67,7 +76,7 @@ class Gateway private constructor(val host: String, val port: Int) {
 data class Status(val version: String = "", val online: Boolean? = null,
     val state: String = "", val title: String = "", val artist: String = "",
     val details: Map<String,String> = emptyMap(), val art: String = "", val speakerId: String = "",
-    val volume: Int? = null, val muted: Boolean? = null, val relayStatus: String = "")
+    val volume: Int? = null, val muted: Boolean? = null, val relayStatus: String = "", val automaticArt: Boolean = false)
 
 private fun JSONObject.text(key: String) = (opt(key) as? String).orEmpty().take(180)
     .filterNot { it.isISOControl() || it in '\u202a'..'\u202e' }.trim()
@@ -136,5 +145,6 @@ fun snapshot(fetch: (String) -> String): Status {
     }.orEmpty()
     return Status(version,true,state,track.text("title").ifBlank { station.ifBlank { track.text("app").ifBlank { source } } },
         track.text("artist"),details.filterValues(String::isNotBlank),art,s.optString("id"),
-        (s.opt("volume") as? Int)?.takeIf { it in 0..100 }, s.opt("muted") as? Boolean, relayStatus)
+        (s.opt("volume") as? Int)?.takeIf { it in 0..100 }, s.opt("muted") as? Boolean, relayStatus,
+        info.optBoolean("artwork",false))
 }

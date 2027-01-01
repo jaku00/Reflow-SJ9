@@ -5,6 +5,16 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ArtworkTest {
+    @Test fun automaticPicturesRequireGatewayOptIn() {
+        fun read(flag: String) = snapshot { path ->
+            if (path == "info") """{"name":"Reflow Local","version":"1.8.0"$flag}"""
+            else """[{"online":true,"id":"test","play":{"state":"playing"}}]"""
+        }
+        assertFalse(read("").automaticArt)
+        assertTrue(read(""","artwork":true""").automaticArt)
+        assertFalse(Status().automaticArt)
+    }
+
     private val song = Status(online=true,state="playing",title="Song",artist="Artist",
         details=mapOf("Album" to "Album","Input" to "Google Cast"))
 

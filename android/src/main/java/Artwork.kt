@@ -8,7 +8,7 @@ enum class Picture(val label: String) {
     ALBUM("Album cover"), TRACK("Track cover"), ARTIST("Artist photo"), STATION("Station logo")
 }
 
-class ArtSlot(val type: Picture, val name: String, artist: String = "") {
+class ArtSlot(val type: Picture, val name: String, val artist: String = "") {
     // Use bounded opaque filenames. Never put a title, path or URL in the filesystem.
     val id: String = MessageDigest.getInstance("SHA-256")
         .digest(listOf(type.name,artist,name).joinToString("\u0000") { it.trim().lowercase() }.toByteArray())
