@@ -97,13 +97,13 @@ class SpotifyTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(await self.picture(), "image")
             self.play["state"] = "paused"
             self.assertEqual(await self.picture("Song", "TRACK"), "image")
-            get.assert_awaited_once_with("i.scdn.co", "/image/" + "a"*40, True)
+            get.assert_awaited_once_with("i.scdn.co", "/image/" + "a"*40, True, spotify=True)
             self.play["art"] = self.url[:-1] + "b"
             await self.picture()
             self.assertEqual(get.await_count, 2)
 
     async def test_stale_session(self):
-        async def change(url):
+        async def change(url, *, spotify):
             self.play["title"] = "Next track"
             return "old"
         with patch.object(art, "image_url", side_effect=change):
@@ -133,3 +133,50 @@ class SpotifyTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(ValueError):
                 await self.picture(self.play["album"])
             self.assertEqual(lookup.await_count, 1)
+
+
+class SizeTests(unittest.IsolatedAsyncioTestCase):
+    async def fetch(self, size, mode, spotify=True):
+        import asyncio
+        from unittest.mock import Mock
+        reader = asyncio.StreamReader()
+        writer = Mock(drain=AsyncMock())
+        payload = b"x"*size
+        header = b""
+        if mode == "length":
+            header = f"Content-Length: {size}\r\n".encode()
+        elif mode == "chunked":
+            header = b"Transfer-Encoding: chunked\r\n"
+            payload = f"{size:x}\r\n".encode() + payload + b"\r\n0\r\n\r\n"
+        reader.feed_data(b"HTTP/1.1 200 OK\r\nContent-Type: image/jpeg\r\n" + header + b"\r\n" + payload)
+        reader.feed_eof()
+        with patch.object(art, "connect", return_value=(reader, writer)), \
+                patch.object(art, "encoded", side_effect=lambda mime, data: len(data)):
+            return await art.image_url("https://i.scdn.co/image/" + "a"*40, spotify=spotify)
+
+    async def test_reported_sizes(self):
+        for size in (269913, 305288):
+            self.assertEqual(await self.fetch(size, "length"), size)
+
+    async def test_only_direct_cover_gets_larger_budget(self):
+        for direct, limit in [(True, 1048576), (False, 262144)]:
+            for mode in ("length", "chunked", "eof"):
+                with self.subTest(direct=direct, mode=mode):
+                    self.assertEqual(await self.fetch(limit, mode, direct), limit)
+                    with self.assertRaises(ValueError):
+                        await self.fetch(limit+1, mode, direct)
+
+    async def test_wrong_host_or_path_never_connects(self):
+        with patch.object(art, "connect") as connect:
+            for host, path in [("example.org", "/image/" + "a"*40), ("i.scdn.co", "/other")]:
+                with self.assertRaises(ValueError):
+                    await art.get(host, path, True, spotify=True)
+            connect.assert_not_called()
+
+    async def test_cache_size(self):
+        client = art.Artwork()
+        with patch.object(art, "lookup", return_value="x"*350000):
+            for i in range(24):
+                await client.resolve(("STATION", str(i), ""))
+        self.assertLessEqual(sum(len(v[1]) for v in client.cache.values()), 8*1024*1024)
+        self.assertNotIn(("STATION", "0", ""), client.cache)

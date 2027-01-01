@@ -8,7 +8,7 @@ Independent MIT-licensed fork of Reflow for one LG SJ9 soundbar.
 
 **[Install the single-container gateway](#single-container-setup)** with [docker-compose.yml](docker-compose.yml). It pulls the published image and stores favorites in the project folder. Replace the documentation addresses in your private copy. The separate [optional hardware-free check](SYNOLOGY-CHECK.md) uses test containers and is unnecessary for normal operation.
 
-**Docker gateway 1.8.2** and [Home Assistant releases](https://github.com/jaku00/Reflow-SJ9/releases) use independent versions.
+**Docker gateway 1.8.3** and [Home Assistant releases](https://github.com/jaku00/Reflow-SJ9/releases) use independent versions.
 
 ### Find a radio station (gateway 1.6.0)
 
@@ -46,7 +46,7 @@ select the station again. See [SJ9 device checks](docs/sj9-playback.md).
 
 Open **Online services**. **Relay audio through gateway** starts checked and applies to pasted URLs and favorites. Uncheck for direct playback. Relay mode does not change volume. While the panel is open it shows transferred bytes and retries. The POST play_relay action accepts the same JSON as play_url. Stop ends the session and invalidates the URL.
 
-The relay forwards audio without transcoding. Gateway 1.8.2 handles absent or zero ICY metadata intervals and strips interleaved metadata from positive intervals. It accepts identity, gzip and deflate HTTP bodies with bounded decompression. AAC and AAC+ require speaker decoder support. Saving a favorite does not contact the station or bypass playback checks.
+The relay forwards audio without transcoding. Gateway 1.8.3 handles absent or zero ICY metadata intervals and strips interleaved metadata from positive intervals. It accepts identity, gzip and deflate HTTP bodies with bounded decompression. AAC and AAC+ require speaker decoder support. Saving a favorite does not contact the station or bypass playback checks.
 
 ### Playback status and errors
 
@@ -223,7 +223,7 @@ The gateway fetches matching streams from Music Assistant and serves the SJ9 a s
 
 ### Android artwork option
 
-Gateway 1.8.2 and Android 0.8.0 support automatic pictures. Set `MUSICFLOW_ARTWORK: "true"` in the gateway environment to opt in. For a matching Spotify Cast album or track, the gateway first requests the current SJ9 cover from i.scdn.co. The phone needs no Spotify login or external image connection. For other lookups or when direct artwork fails, the gateway sends artist and album or track names to Apple iTunes Search, artist names to English Wikipedia, and station labels to Radio Browser. Image hosts including third-party station sites see the gateway's public IP. Use public labels only. Set the option to "false" for local images only.
+Gateway 1.8.3 and Android 0.8.0 support automatic pictures. Set `MUSICFLOW_ARTWORK: "true"` in the gateway environment to opt in. For a matching Spotify Cast album or track, the gateway first requests the current SJ9 cover from i.scdn.co. Direct Spotify covers can be up to 1 MiB. All other images retain the 256 KiB limit. The phone needs no Spotify login or external image connection. For other lookups or when direct artwork fails, the gateway sends artist and album or track names to Apple iTunes Search, artist names to English Wikipedia, and station labels to Radio Browser. Image hosts including third-party station sites see the gateway's public IP. Use public labels only. Set the option to "false" for local images only.
 
 For radio tracks, a cover request can confirm reversed artist and title fields. The next status refresh uses that correction for the matching relay track while cached. Collaboration spellings such as “and” and “&” are compared, and a missing group portrait can fall back to the first performer. Station searches ignore common quality suffixes and prefer matching stream hosts or country codes locally. Favorite URLs are never sent to the directory.
 

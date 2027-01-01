@@ -12,6 +12,12 @@ from . import directory
 from .relay import DOMAIN, chunks, connect
 
 
+SPOTIFY_COVER = re.compile(r"https://i[.]scdn[.]co/image/[a-fA-F0-9]{40}")
+DEFAULT_LIMIT = 256 * 1024
+SPOTIFY_LIMIT = 1024 * 1024
+CACHE_LIMIT = 8 * 1024 * 1024  # Base64 text, across all providers.
+
+
 def spotify_session(speakers, key):
     """Only the fixed speaker can supply an image ID. Snapshot before and after I/O."""
     kind, name, artist = key[:3]
@@ -28,7 +34,7 @@ def spotify_session(speakers, key):
             or str(play.get("album" if kind == "ALBUM" else "title") or "").strip() != name):
         return None
     ref = play.get("art")
-    if not isinstance(ref, str) or not re.fullmatch(r"https://i[.]scdn[.]co/image/[a-fA-F0-9]{40}", ref):
+    if not isinstance(ref, str) or not SPOTIFY_COVER.fullmatch(ref):
         return None
     return id(speaker), title, play.get("album"), ref
 
@@ -49,7 +55,12 @@ def parameters(body, *, direct=False):
     return kind, name.strip(), artist.strip()
 
 
-async def get(host, path, image=False):
+async def get(host, path, image=False, *, spotify=False):
+    limit = DEFAULT_LIMIT
+    if spotify:
+        if not image or host != "i.scdn.co" or not SPOTIFY_COVER.fullmatch("https://" + host + path):
+            raise ValueError
+        limit = SPOTIFY_LIMIT
     if not DOMAIN.fullmatch(host) or not re.fullmatch(r"/[!-~]{0,2047}", path):
         raise ValueError
     reader, writer = await connect(host, 443)
@@ -67,11 +78,13 @@ async def get(host, path, image=False):
                 or mime not in ((b"image/jpeg", b"image/png") if image else
                                 (b"application/json", b"text/javascript", b"application/javascript"))):
             raise ValueError
+        if int(headers.get(b"content-length", 0)) > limit:
+            raise ValueError
         data = bytearray()
         async for part in chunks(reader, headers.get(b"transfer-encoding") == b"chunked"):
-            data.extend(part)
-            if len(data) > 262144:
+            if len(data) + len(part) > limit:
                 raise ValueError
+            data.extend(part)
         if int(headers.get(b"content-length", len(data))) != len(data):
             raise ValueError
         return encoded(mime, bytes(data)) if image else json.loads(data.decode())
@@ -212,11 +225,13 @@ async def portrait(name):
     return await image_url(url)
 
 
-async def image_url(url):
+async def image_url(url, *, spotify=False):
     target = urlsplit(url)
     if (target.scheme != "https" or target.netloc.lower() != target.hostname
             or target.query or target.fragment or not target.path or "\\" in url):
         return ""
+    if spotify:
+        return await get(target.hostname, target.path, True, spotify=True)
     return await get(target.hostname, target.path, True)
 
 
@@ -262,13 +277,15 @@ class Artwork:
         async with self.slots:
             try:
                 if key[0] == "SPOTIFY":
-                    data = await asyncio.wait_for(image_url(key[1]), 5)
+                    data = await asyncio.wait_for(image_url(key[1], spotify=True), 5)
                 else:
                     data = await asyncio.wait_for(lookup(*key, corrections=changes), 8)
             except Exception:
                 # Provider failures must never expose URLs or break playback.
                 data = ""
-            if len(self.cache) >= 24:
+            self.cache.pop(key, None)
+            while self.cache and (len(self.cache) >= 24 or
+                                  sum(len(v[1]) for v in self.cache.values()) + len(data) > CACHE_LIMIT):
                 self.cache.pop(next(iter(self.cache)))
             self.cache[key] = (now + (3600 if data else 60), data, changes)
             return data
