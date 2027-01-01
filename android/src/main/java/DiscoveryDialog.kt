@@ -20,7 +20,7 @@ import kotlinx.coroutines.*
 
 @Composable
 fun DiscoveryDialog(api: RadioApi, reachable: Boolean, canPlay: Boolean,
-                    close: () -> Unit, play: (Favorite) -> Unit) {
+                    close: () -> Unit, save: (Favorite) -> Unit, play: (Favorite) -> Unit) {
     var provider by remember { mutableStateOf(Directory.BROWSER) }
     var name by remember { mutableStateOf("") }
     var country by remember { mutableStateOf("") }
@@ -58,6 +58,8 @@ fun DiscoveryDialog(api: RadioApi, reachable: Boolean, canPlay: Boolean,
                         Text(review.restriction ?: "The gateway checks the stream at playback. Playing replaces current audio without saving a favorite.")
                         if (!canPlay) Text("Wait for the speaker to be available.")
                     }
+                    OutlinedButton({ save(review.station) },Modifier.fillMaxWidth(),
+                        enabled = reachable && review.restriction == null) { Text("Save to favorites") }
                     Button({ play(review.station) },Modifier.fillMaxWidth().heightIn(min = 52.dp),
                         enabled = canPlay && reachable && review.restriction == null) { Text("Play on SJ9") }
                 } else {

@@ -5,7 +5,7 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class RadioApiTest {
-    private val rows = """[{"id":1,"name":"Rádio","url":"https://radio.example/live?a=1&b=2"}]"""
+    private val rows = """[{"id":1,"revision":42,"name":"Rádio","url":"https://radio.example/live?a=1&b=2"}]"""
 
     @Test fun onlyGatewayReceivesPlayAndStop() {
         val calls = mutableListOf<String>()

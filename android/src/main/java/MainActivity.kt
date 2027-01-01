@@ -287,14 +287,19 @@ private fun RadioScreen(gateway: Gateway, status: Status?, sending: Boolean, bus
     var refresh by remember { mutableIntStateOf(0) }
     var notice by remember { mutableStateOf("") }
     var discovering by remember { mutableStateOf(false) }
+    var editing by remember(gateway) { mutableStateOf<Favorite?>(null) }
 
     LaunchedEffect(gateway,refresh,owner,reachable) {
-        stations = null
         failed = false
-        if (!reachable) return@LaunchedEffect
+        if (!reachable) {
+            stations = null
+            return@LaunchedEffect
+        }
+        val generation = refresh
         owner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             while (isActive) {
                 val result = withContext(Dispatchers.IO) { runCatching { gateway.radio.favorites() } }
+                if (generation != refresh) break
                 stations = result.getOrNull()
                 failed = result.isFailure
                 delay(12000)
@@ -319,7 +324,19 @@ private fun RadioScreen(gateway: Gateway, status: Status?, sending: Boolean, bus
 
     if (discovering) DiscoveryDialog(gateway.radio, reachable, online && !sending,
         close = { discovering = false },
+        save = { station -> discovering = false; editing = station },
         play = { station -> discovering = false; send(station) })
+
+    editing?.let { original ->
+        FavoriteEditor(original,gateway.radio,stations,reachable,
+            close = { editing = null }, refresh = { refresh++ },
+            done = { rows, message ->
+                refresh++
+                stations = rows
+                notice = message
+                editing = null
+            })
+    }
 
     androidx.compose.foundation.lazy.LazyColumn(Modifier.fillMaxSize(),
         verticalArrangement=Arrangement.spacedBy(12.dp),contentPadding=PaddingValues(vertical=12.dp)) {
@@ -346,29 +363,35 @@ private fun RadioScreen(gateway: Gateway, status: Status?, sending: Boolean, bus
             }
         }
         item {
-            Text("Shared favorites",fontSize=21.sp,fontWeight=FontWeight.Bold,color=Color.White)
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("Shared favorites",Modifier.weight(1f),fontSize=21.sp,fontWeight=FontWeight.Bold,color=Color.White)
+                TextButton({ editing = Favorite("","") },enabled=reachable && !sending) { Text("+ Add") }
+            }
             val message = when {
                 !reachable -> "Connect to the gateway to load favorites."
                 failed -> "Could not load favorites. Retrying automatically."
                 stations == null -> "Loading favorites…"
-                stations.isNullOrEmpty() -> "No favorites yet. Add stations in the Reflow web interface."
+                stations.isNullOrEmpty() -> "No favorites yet. Find a station or add a stream URL."
                 else -> ""
             }
             if (message.isNotBlank()) Text(message,color=soft,modifier=Modifier.padding(top=10.dp))
         }
         val rows = stations.orEmpty()
-        items(rows.size) { i ->
+        items(rows.size, key = { rows[it].key!!.id }) { i ->
             val station = rows[i]
             val active = status?.details?.get("Station") == station.name
             val shape = RoundedCornerShape(22.dp)
             Row(Modifier.fillMaxWidth().clip(shape).background(Brush.horizontalGradient(
                 listOf(if(active) Color(0xFF524690) else Color(0xFF312D4B),Color(0xFF1E1C34))))
                 .border(1.dp,if(active) lavender else Color(0x40CABEFF),shape)
-                .clickable(enabled=online && !sending,onClickLabel="Play station") { send(station) }
-                .padding(16.dp),verticalAlignment=Alignment.CenterVertically) {
-                Text(station.name,Modifier.weight(1f),color=if(online) Color.White else soft,
-                    fontWeight=FontWeight.SemiBold,fontSize=18.sp)
-                Text("▶",Modifier.background(Color(0x336F5EEA),pill).padding(10.dp),color=lavender)
+                .padding(end=6.dp),verticalAlignment=Alignment.CenterVertically) {
+                Row(Modifier.weight(1f).clickable(enabled=online && !sending,onClickLabel="Play station") { send(station) }
+                    .padding(14.dp),verticalAlignment=Alignment.CenterVertically) {
+                    Text(station.name,Modifier.weight(1f),color=if(online) Color.White else soft,
+                        fontWeight=FontWeight.SemiBold,fontSize=18.sp)
+                    Text("▶",Modifier.background(Color(0x336F5EEA),pill).padding(10.dp),color=lavender)
+                }
+                TextButton({ editing = station },enabled=reachable && !sending) { Text("Edit") }
             }
         }
     }

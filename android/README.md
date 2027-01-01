@@ -1,4 +1,4 @@
-# Reflow Android v0.4.0 preview
+# Reflow Android v0.5.0 preview
 
 Requires Android 17 (API 37) or later. Open this directory as a Gradle project with Gradle 9.6.1, JDK 21, Android SDK 37.0 and Build Tools 37.0.0. Run `gradle testDebugUnitTest lintDebug assembleDebug`. Install `build/outputs/apk/debug/Reflow-debug.apk`. Keep the same local debug keystore for test upgrades.
 
@@ -6,7 +6,13 @@ Allow local network access. Use a trusted LAN. Enter the private IPv4 address an
 
 Open **Radio** to read the existing shared favorites. Tap a station to request gateway relay playback, or tap **Stop** to stop speaker playback. Both commands affect the shared soundbar. The phone never opens a station stream. Acknowledgment means the gateway accepted a command. The separate speaker state comes from polling and can lag. After a timeout, check playback before retrying.
 
-Manage favorites in the web interface. Radio refreshes automatically while visible, or tap **Refresh**. The app does not import, edit or overwrite the gateway's favorites.ini. Player displays embedded JPEG/PNG data or local fallback art and the quality observed by the gateway.
+## Shared favorites
+
+In **Radio**, tap **+ Add** for a public stream URL. To save a discovery result, select **Save to favorites**, review the name and URL, then tap **Save**. Saving does not start playback. Avoid private links and tokens because all gateway users can see these URLs.
+
+Use **Edit** beside a station to rename it or change its URL. **Delete favorite → Delete** removes it for everyone. Android sends the original ID and revision for edits and deletions. If another client changed the station, close the editor and reopen the refreshed entry. After a timeout check the list before trying again.
+
+The gateway remains the only writer of favorites.ini. Radio refreshes automatically while visible, or tap **Refresh**.
 
 ## Discovery
 
@@ -22,6 +28,6 @@ While visible, the app polls the gateway about every 1.5 seconds after each succ
 
 ## Device checks
 
-Upgrade over v0.3.0, confirm saved settings, test LAN permission denial and recovery, then compare the list with the web dashboard. Test play, phone disconnection, reconnection and stop. Confirm audio separately from UI status.
+Upgrade over v0.4.0, confirm saved settings, test LAN permission denial and recovery, then compare the list with the web dashboard. Test play, phone disconnection, reconnection and stop. Confirm audio separately from UI status.
 
 GitHub prereleases are for direct testing. Future APKDock delivery is tracked in [#41](https://github.com/jaku00/Reflow-SJ9/issues/41). This build has no automatic updater.
