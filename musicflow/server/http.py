@@ -332,6 +332,10 @@ class HttpServer:
             if self.artwork is None:
                 return await self._send(writer, 404, {"error": "Artwork disabled"})
             try:
+                key = artwork.parameters(body, direct=True)
+                if key[0] in ("TRACK", "ALBUM"):
+                    image = await self.artwork.picture(body, key, m.speakers)
+                    return await self._send(writer, 200, {"image": image})
                 key = artwork.parameters(body)
             except (ValueError, RecursionError):
                 return await self._send(writer, 400, {"error": "Invalid artwork labels"})

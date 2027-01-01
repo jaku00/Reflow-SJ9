@@ -76,3 +76,60 @@ class ArtTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(art, "portrait", side_effect=["", "portrait"]) as fetch:
             self.assertEqual(await art.lookup("ARTIST", "First and Second", ""), "portrait")
             fetch.assert_awaited_with("First")
+
+
+class SpotifyTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        from types import SimpleNamespace
+        self.url = "https://i.scdn.co/image/" + "a"*40
+        self.play = dict(app="Spotify", title="Song", album="Album", artist="Artist",
+                         state="playing", art=self.url)
+        self.state = dict(online=True, function=14, play=self.play)
+        self.speakers = {"one": SimpleNamespace(state=self.state)}
+        self.client = art.Artwork()
+
+    async def picture(self, name="Album", kind="ALBUM"):
+        body = json.dumps(dict(kind=kind, name=name, artist="Artist"))
+        return await self.client.picture(body, art.parameters(body, direct=True), self.speakers)
+
+    async def test_direct_and_cached(self):
+        with patch.object(art, "get", return_value="image") as get:
+            self.assertEqual(await self.picture(), "image")
+            self.play["state"] = "paused"
+            self.assertEqual(await self.picture("Song", "TRACK"), "image")
+            get.assert_awaited_once_with("i.scdn.co", "/image/" + "a"*40, True)
+            self.play["art"] = self.url[:-1] + "b"
+            await self.picture()
+            self.assertEqual(get.await_count, 2)
+
+    async def test_stale_session(self):
+        async def change(url):
+            self.play["title"] = "Next track"
+            return "old"
+        with patch.object(art, "image_url", side_effect=change):
+            self.assertEqual(await self.picture(), "")
+
+    async def test_reject_reference_variants(self):
+        for ref in (self.url+"?secret", self.url+"#x", self.url[:-1],
+                    self.url.replace("https:", "http:"), self.url.replace("co/", "co.evil.example/"),
+                    self.url.replace("co/", "co@localhost/"), self.url.replace("image", "other")):
+            self.play["art"] = ref
+            self.assertIsNone(art.spotify_session(self.speakers, ("ALBUM", "Album", "Artist")))
+
+    async def test_inactive_and_mismatched(self):
+        with patch.object(art, "lookup", return_value="fallback"), patch.object(art, "image_url") as direct:
+            self.assertEqual(await self.picture("Different"), "fallback")
+            for obj, field, value in [(self.state,"online",False),(self.state,"function",0),
+                                      (self.play,"state","stopped"),(self.play,"app","Other"),
+                                      (self.play,"artist","Other")]:
+                with patch.dict(obj, {field:value}):
+                    self.assertEqual(await self.picture(), "fallback")
+            direct.assert_not_awaited()
+
+    async def test_failure_falls_back_only_for_safe_labels(self):
+        with patch.object(art, "image_url", side_effect=OSError()), patch.object(art, "lookup", return_value="catalog") as lookup:
+            self.assertEqual(await self.picture(), "catalog")
+            self.play["album"] = "Side A / B"
+            with self.assertRaises(ValueError):
+                await self.picture(self.play["album"])
+            self.assertEqual(lookup.await_count, 1)

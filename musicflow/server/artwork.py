@@ -12,7 +12,28 @@ from . import directory
 from .relay import DOMAIN, chunks, connect
 
 
-def parameters(body):
+def spotify_session(speakers, key):
+    """Only the fixed speaker can supply an image ID. Snapshot before and after I/O."""
+    kind, name, artist = key[:3]
+    if kind not in ("ALBUM", "TRACK") or len(speakers) != 1:
+        return None
+    speaker = next(iter(speakers.values()))
+    state = speaker.state
+    play = state.get("play") or {}
+    title = play.get("title")
+    if (not state.get("online") or state.get("function") != 14
+            or play.get("app") != "Spotify" or play.get("state") not in ("playing", "paused")
+            or not isinstance(title, str) or not title.strip()
+            or str(play.get("artist") or "").strip() != artist
+            or str(play.get("album" if kind == "ALBUM" else "title") or "").strip() != name):
+        return None
+    ref = play.get("art")
+    if not isinstance(ref, str) or not re.fullmatch(r"https://i[.]scdn[.]co/image/[a-fA-F0-9]{40}", ref):
+        return None
+    return id(speaker), title, play.get("album"), ref
+
+
+def parameters(body, *, direct=False):
     item = json.loads(body)
     if not isinstance(item, dict) or set(item) != {"kind", "name", "artist"}:
         raise ValueError
@@ -21,7 +42,7 @@ def parameters(body):
         raise ValueError
     for label in (name, artist):
         if (not isinstance(label, str) or len(label) > 180 or not label.isprintable()
-                or re.search(r"[/\\@?#=]|[.]\w{2,}\b", label)):
+                or not direct and re.search(r"[/\\@?#=]|[.]\w{2,}\b", label)):
             raise ValueError
     if not name.strip() or bool(artist.strip()) != (kind in ("ALBUM", "TRACK")):
         raise ValueError
@@ -214,6 +235,20 @@ class Artwork:
             return dict(info, title=changes[0][0], artist=changes[0][1])
         return info
 
+    async def picture(self, body, key, speakers):
+        session = spotify_session(speakers, key)
+        if session:
+            data = await self.resolve(("SPOTIFY", session[-1]))
+            if session != spotify_session(speakers, key):
+                return ""
+            if data:
+                return data
+        # Apply full catalog privacy rules even if a speaker image failed.
+        data = await self.resolve(parameters(body))
+        if session and session != spotify_session(speakers, key):
+            return ""
+        return data
+
     async def resolve(self, key):
         now = time.monotonic()
         expires, data, _ = self.cache.get(key, (0, "", []))
@@ -226,7 +261,10 @@ class Artwork:
         changes = []
         async with self.slots:
             try:
-                data = await asyncio.wait_for(lookup(*key, corrections=changes), 8)
+                if key[0] == "SPOTIFY":
+                    data = await asyncio.wait_for(image_url(key[1]), 5)
+                else:
+                    data = await asyncio.wait_for(lookup(*key, corrections=changes), 8)
             except Exception:
                 # Provider failures must never expose URLs or break playback.
                 data = ""
