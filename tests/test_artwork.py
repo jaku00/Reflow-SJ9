@@ -41,3 +41,38 @@ class ArtTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(await client.resolve(("TRACK", "A", "B")), "cover")
                 self.assertEqual(await client.resolve(("TRACK", "C", "B")), "")
             self.assertEqual(lookup.await_count, 2)
+
+    async def test_reversed_credit_only_for_same_relay(self):
+        client = art.Artwork()
+        key = ("TRACK", "A and B", "Song")
+        row = dict(trackName="Song", artistName="A & B",
+                   artworkUrl100="https://is1-ssl.mzstatic.com/image/100x100bb.jpg")
+        info = dict(path="relay", title=key[1], artist=key[2])
+        with patch.object(art, "get", side_effect=[{"results": [row]}, "image"]):
+            self.assertEqual(await client.resolve(key), "image")
+        self.assertEqual(client.corrected(info), dict(path="relay", title="Song", artist="A and B"))
+        for other in (None, dict(info, title="Next"), dict(info, path="music_assistant"), dict(path="relay")):
+            self.assertEqual(client.corrected(other), other)
+
+    def test_normal_and_ambiguous(self):
+        row = dict(trackName="Song", artistName="A & B")
+        self.assertEqual(art.match([row], "Song", "A and B"), row)
+        with self.assertRaises(ValueError):
+            art.match([row, dict(trackName="A and B", artistName="Song")], "Song", "A and B")
+
+    def test_country_and_host(self):
+        rows = [dict(name="Example", url="https://audio.example.eu/live", countrycode="EE",
+                     favicon="https://example.org/favicon.png"),
+                dict(name="Example", url="https://audio.example.eu/2", countrycode="EE",
+                     favicon="https://example.org/logo.png"),
+                dict(name="Example", url="https://example.fi", countrycode="FI",
+                     favicon="https://example.fi/logo.png")]
+        self.assertEqual(art.station_name("Example HQ"), "Example")
+        self.assertEqual(art.logos(rows, "Example", ""), [])
+        self.assertEqual(art.logos(rows, "Example", "audio.example.eu")[0], rows[1]["favicon"])
+        self.assertEqual(art.logos(rows, "Example", "another.fi"), [rows[2]["favicon"]])
+
+    async def test_collaboration_portrait(self):
+        with patch.object(art, "portrait", side_effect=["", "portrait"]) as fetch:
+            self.assertEqual(await art.lookup("ARTIST", "First and Second", ""), "portrait")
+            fetch.assert_awaited_with("First")

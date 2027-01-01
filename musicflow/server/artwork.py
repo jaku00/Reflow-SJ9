@@ -81,9 +81,35 @@ def encoded(mime, data):
     return f"data:{mime.decode()};base64," + base64.b64encode(data).decode()
 
 
-async def lookup(kind, name, artist):
-    if kind == "STATION":
-        query = urlencode(dict(name=name, limit=10))
+def station_name(label):
+    return re.sub(r"\s+(?:HQ|HD|SQ|\(?(?:HLS|MP3|AAC\+?|\d{2,3}\s*kbps|HQ)\)?)$", "", label.strip(), flags=re.I)
+
+
+def logos(rows, name, host):
+    candidates = []
+    for row in rows:
+        label = row.get("name", "")
+        icon = row.get("favicon") or ""
+        if station_name(label).casefold() != name.casefold() or not icon.startswith("https://"):
+            continue
+        same = host and any(urlsplit(row.get(k) or "").hostname == host for k in ("url", "url_resolved"))
+        country = (row.get("countrycode") or "").lower()
+        region = host and country and host.endswith("." + country)
+        candidates.append((2 if same else 1 if region else 0, country, icon))
+    if not candidates:
+        return []
+    best = max(c[0] for c in candidates)
+    matches = [(c, u) for score, c, u in candidates if score == best]
+    if len({c for c, _ in matches}) > 1:
+        return []
+    urls = dict.fromkeys(u for _, u in matches)
+    return sorted(urls, key=lambda u: "favicon" in u.lower())[:2]
+
+
+async def logo(name, host):
+    name = station_name(name)
+    for exact in (True, False):
+        query = urlencode(dict(name=name, nameExact=str(exact).lower(), limit=40))
         for mirror in directory.MIRRORS:
             try:
                 rows = await asyncio.wait_for(directory.fetch(mirror, query), 3)
@@ -92,26 +118,80 @@ async def lookup(kind, name, artist):
                 continue
         else:
             return ""
-        url = next((r["favicon"] for r in rows if r.get("name", "").strip().casefold() in (name.casefold(), name.casefold()+" (hls)")
-                    and str(r.get("favicon")).startswith("https://")), "")
-    elif kind == "ARTIST":
-        page = await get("en.wikipedia.org", "/api/rest_v1/page/summary/" + quote(name.replace(" ", "_")))
-        if (page["title"].casefold() != name.casefold() or
-                not re.search("singer|musician|rapper|band|artist|songwriter|group|producer|dj", page.get("description", ""), re.I)):
-            return ""
-        url = page["thumbnail"]["source"].split("?")[0]
-        if urlsplit(url).hostname not in ("upload.wikimedia.org", "thumb.wikimedia.org"):
-            return ""
-    else:
-        album = kind == "ALBUM"
-        query = urlencode(dict(term=artist+" "+name, entity="album" if album else "song", limit=10))
+        for url in logos(rows, name, host):
+            try:
+                result = await image_url(url)
+                if result:
+                    return result
+            except (OSError, ValueError, asyncio.IncompleteReadError):
+                continue
+    return ""
+
+
+def credit(value):
+    return re.sub(r"\s+(?:and|&|feat\.?|ft\.?|featuring)\s+", " & ", value.casefold().strip())
+
+
+def match(rows, name, artist):
+    pairs = [(r.get("trackName", ""), r.get("artistName", ""), r) for r in rows]
+    def find(title, performer):
+        return next((r for t, a, r in pairs if t.casefold() == title.casefold()
+                     and credit(a) == credit(performer)), None)
+    forward = find(name, artist)
+    reverse = find(artist, name)
+    if forward and reverse and forward is not reverse:
+        raise ValueError("Ambiguous track order")
+    return forward or reverse
+
+
+async def lookup(kind, name, artist, host="", corrections=None):
+    if kind == "STATION":
+        return await logo(name, host)
+    if kind == "ARTIST":
+        primary = re.split(r"\s+(?:and|&|feat\.?|ft\.?|featuring)\s+", name, flags=re.I)[0]
+        if primary != name:
+            try:
+                result = await portrait(name)
+                if result:
+                    return result
+            except (OSError, ValueError, KeyError):
+                pass
+        return await portrait(primary)
+    album = kind == "ALBUM"
+    terms = [artist+" "+name]
+    if not album:
+        terms.append(credit(name)+" "+credit(artist))
+    for term in dict.fromkeys(terms):
+        query = urlencode(dict(term=term, entity="album" if album else "song", limit=10))
         rows = (await get("itunes.apple.com", "/search?" + query))["results"]
-        url = next((r["artworkUrl100"] for r in rows
-                    if r["artistName"].casefold() == artist.casefold() and
-                    r["collectionName" if album else "trackName"].casefold() == name.casefold()), "")
-        if not re.fullmatch(r"is\d+-ssl\.mzstatic\.com", urlsplit(url).hostname or ""):
-            return ""
-        url = url.replace("/100x100bb.jpg", "/600x600bb.jpg")
+        if album:
+            row = next((r for r in rows if credit(r["artistName"]) == credit(artist)
+                        and r["collectionName"].casefold() == name.casefold()), None)
+        else:
+            row = match(rows, name, artist)
+        if row:
+            if (not album and corrections is not None and name.casefold() != artist.casefold()
+                    and row["trackName"].casefold() == artist.casefold()):
+                corrections.append((artist, name))
+            url = row.get("artworkUrl100", "")
+            if not re.fullmatch(r"is\d+-ssl\.mzstatic\.com", urlsplit(url).hostname or ""):
+                return ""
+            return await image_url(url.replace("/100x100bb.jpg", "/600x600bb.jpg"))
+    return ""
+
+
+async def portrait(name):
+    page = await get("en.wikipedia.org", "/api/rest_v1/page/summary/" + quote(name.replace(" ", "_")))
+    if (page["title"].casefold() != name.casefold() or
+            not re.search("singer|musician|rapper|band|artist|songwriter|group|producer|dj", page.get("description", ""), re.I)):
+        return ""
+    url = page["thumbnail"]["source"].split("?")[0]
+    if urlsplit(url).hostname not in ("upload.wikimedia.org", "thumb.wikimedia.org"):
+        return ""
+    return await image_url(url)
+
+
+async def image_url(url):
     target = urlsplit(url)
     if (target.scheme != "https" or target.netloc.lower() != target.hostname
             or target.query or target.fragment or not target.path or "\\" in url):
@@ -125,22 +205,32 @@ class Artwork:
         self.slots = asyncio.Semaphore(2)
         self.starts = []
 
+    def corrected(self, info):
+        if not info or info.get("path") != "relay":
+            return info
+        key = ("TRACK", info.get("title"), info.get("artist"))
+        expires, _, changes = self.cache.get(key, (0, "", []))
+        if changes and expires > time.monotonic():
+            return dict(info, title=changes[0][0], artist=changes[0][1])
+        return info
+
     async def resolve(self, key):
         now = time.monotonic()
-        expires, data = self.cache.get(key, (0, ""))
+        expires, data, _ = self.cache.get(key, (0, "", []))
         if expires > now:
             return data
         self.starts = [t for t in self.starts if now-t < 60]
         if self.slots.locked() or len(self.starts) >= 30:
             return ""
         self.starts.append(now)
+        changes = []
         async with self.slots:
             try:
-                data = await asyncio.wait_for(lookup(*key), 8)
+                data = await asyncio.wait_for(lookup(*key, corrections=changes), 8)
             except Exception:
                 # Provider failures must never expose URLs or break playback.
                 data = ""
             if len(self.cache) >= 24:
                 self.cache.pop(next(iter(self.cache)))
-            self.cache[key] = (now + (3600 if data else 60), data)
+            self.cache[key] = (now + (3600 if data else 60), data, changes)
             return data

@@ -335,6 +335,14 @@ class HttpServer:
                 key = artwork.parameters(body)
             except (ValueError, RecursionError):
                 return await self._send(writer, 400, {"error": "Invalid artwork labels"})
+            if key[0] == "STATION":
+                try:
+                    items = await asyncio.to_thread(favorites.update, self.favorites_path, "list", {})
+                    hosts = {urlsplit(item["url"]).hostname for item in items if item["name"] == key[1]}
+                    if len(hosts) == 1:
+                        key += (hosts.pop(),)
+                except (OSError, ValueError):
+                    pass
             return await self._send(writer, 200, {"image": await self.artwork.resolve(key)})
         if path in ("/api/radio/search", "/api/radio/github"):
             if method != "POST":
@@ -360,11 +368,12 @@ class HttpServer:
                 return await self._send(writer, 429, {"error": "Too many event streams"})
             return await self._events(writer)
         if path == "/api/info" and method == "GET":
+            now = self.playing.info() if self.playing else None
             return await self._send(writer, 200, {"name": "Reflow Local", "version": __version__,
                 "artwork": self.artwork is not None, "music_assistant_relay": bool(self.ma_origin),
                 "airplay": False, "relay_enabled": self.relay_hosts is None or bool(self.relay_hosts),
                 "relay": self.relay.info() if self.relay else {"active": False, "state": "stopped"},
-                "now_playing": self.playing.info() if self.playing else None})
+                "now_playing": self.artwork.corrected(now) if self.artwork else now})
         if path == "/api/speakers" and method == "GET":
             return await self._send(writer, 200, [s.state for s in m.speakers.values()])
         if path == "/api/meta" and method == "GET":
