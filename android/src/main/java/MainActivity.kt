@@ -1,8 +1,6 @@
 package io.github.jaku00.reflow
 
-import android.graphics.BitmapFactory
 import android.os.Bundle
-import android.util.Base64
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -21,8 +19,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.*
 import androidx.compose.ui.graphics.*
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.*
@@ -66,8 +62,10 @@ class MainActivity : ComponentActivity() {
                                 android.net.Uri.parse("package:$packageName"))) }) { Text("App settings") }
                         }
                     }
-                } else Reflow(prefs.getString("host","").orEmpty(), prefs.getString("port","8085").orEmpty()) { g ->
-                    prefs.edit().putString("host",g.host).putString("port",g.port.toString()).apply()
+                } else ArtworkLibrary {
+                    Reflow(prefs.getString("host","").orEmpty(), prefs.getString("port","8085").orEmpty()) { g ->
+                        prefs.edit().putString("host",g.host).putString("port",g.port.toString()).apply()
+                    }
                 }
             }
         }
@@ -88,32 +86,6 @@ private fun Detail(name: String, value: String, color: Color = Color.White) {
     Row(Modifier.fillMaxWidth(),horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Text(name,Modifier.weight(0.42f),color = soft)
         Text(value,Modifier.weight(0.58f),color = color,fontWeight = FontWeight.Medium)
-    }
-}
-
-@Composable
-private fun Cover(data: String) {
-    val cover by produceState<ImageBitmap?>(null,data) {
-        value = null
-        if (data.isNotEmpty()) value = withContext(Dispatchers.Default) {
-            runCatching {
-                val b = Base64.decode(data.substringAfter(','),Base64.DEFAULT)
-                val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                BitmapFactory.decodeByteArray(b,0,b.size,options)
-                require(options.outWidth in 1..4096 && options.outHeight in 1..4096)
-                options.inJustDecodeBounds = false; options.inSampleSize = 1
-                while (maxOf(options.outWidth,options.outHeight)/options.inSampleSize > 768)
-                    options.inSampleSize *= 2
-                BitmapFactory.decodeByteArray(b,0,b.size,options)?.asImageBitmap()
-            }.getOrNull()
-        }
-    }
-    val shape = RoundedCornerShape(24.dp)
-    val frame = Modifier.size(192.dp).rotate(-3f).shadow(16.dp,shape).clip(shape)
-        .border(1.dp,lavender.copy(alpha = .45f),shape)
-    Crossfade(cover,label = "Cover") { art ->
-        if (art == null) Image(painterResource(R.drawable.loop),"Reflow artwork",frame)
-        else Image(art,"Album cover",frame,contentScale = ContentScale.Crop)
     }
 }
 
@@ -219,14 +191,21 @@ private fun Reflow(initialHost: String, initialPort: String, save: (Gateway) -> 
                     }
                 } else if (current?.online == true) {
                     Column(Modifier.fillMaxWidth(),horizontalAlignment=Alignment.CenterHorizontally) {
-                        Cover(current.art)
-                        Spacer(Modifier.height(20.dp))
+                        PlayerArtwork(current)
+                        Spacer(Modifier.height(10.dp))
                         Text(current.playbackLabel.uppercase(),color=mint,letterSpacing=1.sp,fontSize=12.sp)
-                        current.details["Station"]?.takeIf { it != current.title }?.let {
-                            Text(it,color=lavender,fontSize=16.sp)
-                        }
                         Text(current.title,color=Color.White,fontWeight=FontWeight.Bold,fontSize=25.sp)
-                        if(current.artist.isNotBlank()) Text(current.artist,color=lavender,fontSize=18.sp)
+                        val badges = remember(current) { current.artSlots().filter {
+                            it.type == Picture.ARTIST || it.type == Picture.STATION
+                        } }
+                        for (slot in badges) {
+                            Row(Modifier.padding(top=6.dp),
+                                verticalAlignment=Alignment.CenterVertically,
+                                horizontalArrangement=Arrangement.spacedBy(10.dp)) {
+                                ArtworkBadge(slot)
+                                Text(slot.name,color=lavender,fontSize=17.sp)
+                            }
+                        }
                         if (current.spotify != null) {
                             val album = listOfNotNull(current.details["Album"],current.details["Duration"])
                             if (album.isNotEmpty()) Text(album.joinToString(" · "),color=soft)
@@ -376,6 +355,8 @@ private fun RadioScreen(gateway: Gateway, status: Status?, sending: Boolean, bus
                 Text("Shared favorites",Modifier.weight(1f),fontSize=21.sp,fontWeight=FontWeight.Bold,color=Color.White)
                 TextButton({ editing = Favorite("","") },enabled=reachable && !sending) { Text("+ Add") }
             }
+            if (!stations.isNullOrEmpty()) Text("Tap a badge to set a station logo on this phone.", color=soft,
+                style=MaterialTheme.typography.bodySmall)
             val message = when {
                 !reachable -> "Connect to the gateway to load favorites."
                 failed -> "Could not load favorites. Retrying automatically."
@@ -393,7 +374,8 @@ private fun RadioScreen(gateway: Gateway, status: Status?, sending: Boolean, bus
             Row(Modifier.fillMaxWidth().clip(shape).background(Brush.horizontalGradient(
                 listOf(if(active) Color(0xFF524690) else Color(0xFF312D4B),Color(0xFF1E1C34))))
                 .border(1.dp,if(active) lavender else Color(0x40CABEFF),shape)
-                .padding(end=6.dp),verticalAlignment=Alignment.CenterVertically) {
+                .padding(start=8.dp,end=6.dp),verticalAlignment=Alignment.CenterVertically) {
+                ArtworkBadge(remember(station.name) { ArtSlot(Picture.STATION,station.name) })
                 Row(Modifier.weight(1f).clickable(enabled=online && !sending,onClickLabel="Play station") { send(station) }
                     .padding(14.dp),verticalAlignment=Alignment.CenterVertically) {
                     Text(station.name,Modifier.weight(1f),color=if(online) Color.White else soft,

@@ -48,7 +48,10 @@ fun DiscoveryDialog(api: RadioApi, reachable: Boolean, canPlay: Boolean,
                 if (review != null) {
                     Column(Modifier.weight(1f).verticalScroll(rememberScrollState()),
                         verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                        Text(review.station.name, style = MaterialTheme.typography.headlineSmall)
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            ArtworkBadge(remember(review.station.name) { ArtSlot(Picture.STATION,review.station.name) })
+                            Text(review.station.name, style = MaterialTheme.typography.headlineSmall)
+                        }
                         Text(listOf(review.provider.label,review.country,review.codec)
                             .filter { it.isNotBlank() }.joinToString(" · "))
                         Text(review.host, color = MaterialTheme.colorScheme.primary)

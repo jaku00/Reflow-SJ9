@@ -1,10 +1,18 @@
-# Reflow Android v0.6.0 preview
+# Reflow Android v0.7.0 preview
 
 Requires Android 17 (API 37) or later. Open this directory as a Gradle project with Gradle 9.6.1, JDK 21, Android SDK 37.0 and Build Tools 37.0.0. Run `gradle testDebugUnitTest lintDebug assembleDebug`. Install `build/outputs/apk/debug/Reflow-debug.apk`. Keep the same local debug keystore for test upgrades.
 
 Allow local network access. Use a trusted LAN. Enter the private IPv4 address and port of your Reflow gateway, test and save. Android permits cleartext for the user-configurable HTTP endpoint. Gateway.kt restricts destinations at runtime to numeric private IPv4, fixed API routes, no redirects and no proxy. Do not expose the gateway to the internet.
 
 Open **Radio** to read the existing shared favorites. Tap a station to request gateway relay playback, or tap **Stop** to stop speaker playback. Both commands affect the shared soundbar. The phone never opens a station stream. Acknowledgment means the gateway accepted a command. The separate speaker state comes from polling and can lag. After a timeout, check playback before retrying.
+
+## Pictures on this phone
+
+Tap the cover on Player to choose an album picture. With an artist and title but no album, the picture is specific to the track. Tap the round artist initials to assign a portrait. Tap the square station badge in Radio, discovery review or Player to assign a logo. Tap again to replace or remove a picture. The Android picker grants access to the chosen picture only. Reflow stores a resized copy in private, non-backed-up storage. This never updates favorites.ini. Names are matched case-insensitively on the device. Identically named stations share a logo. Renaming a station changes the lookup name.
+
+Cover priority is a local album or track override, an embedded JPEG/PNG from the gateway, a local station logo, then bundled art. Gateway v1.7.1 does not provide artist portraits or directory logos. It may return an external cover URL instead of image bytes. Reflow ignores external URLs. A future remote artwork proxy would require a separately reviewed gateway release with fixed destinations, no redirects and bounded image validation. No such proxy is enabled here.
+
+Choose a still picture up to 16 MiB, 8192 pixels per edge and 50 megapixels. Verify on device by selecting a picture, switching sources and returning, reopening the app and removing the picture. Check that the artist and station badges match the current item.
 
 ## Shared favorites
 
@@ -36,6 +44,6 @@ While visible, the app polls the gateway about every 1.5 seconds after each succ
 
 ## Device checks
 
-Upgrade over v0.5.0, confirm saved settings, test LAN permission denial and recovery, then compare the list with the web dashboard. Test play, phone disconnection, reconnection and stop. Confirm audio separately from UI status.
+Upgrade over v0.6.0, confirm saved settings, test LAN permission denial and recovery, then compare the list with the web dashboard. Test play, phone disconnection, reconnection and stop. Confirm audio separately from UI status.
 
 GitHub prereleases are for direct testing. Future APKDock delivery is tracked in [#41](https://github.com/jaku00/Reflow-SJ9/issues/41). This build has no automatic updater.
