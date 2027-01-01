@@ -2,7 +2,7 @@
 # Replace the example LAN addresses in your private copy.
 services:
   reflow:
-    image: ghcr.io/jaku00/reflow-sj9:1.8.4
+    image: ghcr.io/jaku00/reflow-sj9:1.9.0
     container_name: reflow-sj9
     network_mode: host
     restart: unless-stopped
@@ -19,7 +19,9 @@ services:
       MUSICFLOW_HOST: "192.0.2.10"
       MUSICFLOW_PORT: "8085"
       MUSICFLOW_SPEAKER: "192.0.2.29"
-      # MUSICFLOW_CAST_SHA256: '<64 hex digits>'  # optional Spotify controls, see README
+      # Optional Spotify controls. Configure only one verified pin (see README).
+      # MUSICFLOW_CAST_DEVICE_SHA256: '<64 hex digits>'
+      # MUSICFLOW_CAST_SHA256: '<64 hex digits>'
       MUSICFLOW_CLIENT_NETWORK: "192.0.2.0/24"
       # MUSICFLOW_MA_ORIGIN: "http://192.0.2.15:8097"  # optional, match HACS settings
     logging:

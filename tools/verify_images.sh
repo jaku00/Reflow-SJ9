@@ -19,6 +19,11 @@ HEALTHCHECK NONE
 CMD ["python", "-S", "-m", "tests.synology_check"]
 EOF
 
+echo "Test device identity proofs using the shipped Python dependencies"
+docker run --rm --network none --read-only --cap-drop ALL \
+  --security-opt no-new-privileges:true "$IMAGE:check" \
+  python -c 'from cryptography import x509; import unittest; unittest.main(module="tests.test_device_auth", verbosity=2)'
+
 echo "Verify packages, files and linked modules in both images"
 for role in gateway check; do
   # Root without capabilities can read every image path but not write to the filesystem.

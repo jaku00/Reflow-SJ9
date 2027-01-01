@@ -373,7 +373,7 @@ async function checkCast(action = "status") {
   } catch (e) {
     if (generation !== castGeneration) return;
     $("cast-transport").hidden = true;
-    $("cast-help").hidden = e.message !== "Cast certificate mismatch";
+    $("cast-help").hidden = !["Cast certificate mismatch", "Cast device identity mismatch", "Cast device authentication failed"].includes(e.message);
     $("cast-error").textContent = e.message;
     $("cast-error").hidden = $("cast-retry").hidden = $("cast-fallback").hidden = false;
   } finally {

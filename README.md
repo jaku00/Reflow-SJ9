@@ -8,7 +8,7 @@ Independent MIT-licensed fork of Reflow for one LG SJ9 soundbar.
 
 **[Install the single-container gateway](#single-container-setup)** with [docker-compose.yml](docker-compose.yml). It pulls the published image and stores favorites in the project folder. Replace the documentation addresses in your private copy. The separate [optional hardware-free check](SYNOLOGY-CHECK.md) uses test containers and is unnecessary for normal operation.
 
-**Docker gateway 1.8.4** and [Home Assistant releases](https://github.com/jaku00/Reflow-SJ9/releases) use independent versions.
+**Docker gateway 1.9.0** and [Home Assistant releases](https://github.com/jaku00/Reflow-SJ9/releases) use independent versions.
 
 ### Find a radio station (gateway 1.6.0)
 
@@ -32,7 +32,7 @@ Original license is retained. The source archive identifier was recorded, not in
 - Web UI supports playback, stop, volume, mute, inputs, sound controls and shared station favorites.
 - Direct mode sends the station URL to the SJ9. Relay mode fetches live MP3, AAC or AAC+ on the gateway and sends a temporary local HTTP URL to the SJ9.
 - When the SJ9 reports Spotify via Google Cast, the web player shows the track, artist, album and duration when available. Start playback from Spotify's device picker. Reflow keeps speaker volume and mute available. [Optional Cast controls](#spotify-cast-controls) add pause, resume and track changes. **Open Spotify** opens the Spotify website only when clicked. Reflow uses gateway artwork when enabled and needs no Spotify credentials. A certificate mismatch disables Cast commands. Expand the recovery instructions and verify the device before updating your pin.
-- The gateway image contains no AirConnect, AirPlay subprocess, Home Assistant gateway integration, MQTT, Spotify client or CLI. The development image uses checksum-pinned Python wheels for Cast device authentication.
+- The gateway image contains no AirConnect, AirPlay subprocess, Home Assistant gateway integration, MQTT, Spotify client or CLI. The gateway uses checksum-pinned Python wheels for Cast device authentication.
 - Existing HA Music Assistant LG MusicFlow (Legacy) is untouched; concurrent controller compatibility needs testing.
 
 ## Prebuilt live gateway with audio relay
@@ -46,7 +46,7 @@ select the station again. See [SJ9 device checks](docs/sj9-playback.md).
 
 Open **Online services**. **Relay audio through gateway** starts checked and applies to pasted URLs and favorites. Uncheck for direct playback. Relay mode does not change volume. While the panel is open it shows transferred bytes and retries. The POST play_relay action accepts the same JSON as play_url. Stop ends the session and invalidates the URL.
 
-The relay forwards audio without transcoding. Gateway 1.8.4 handles absent or zero ICY metadata intervals and strips interleaved metadata from positive intervals. It accepts identity, gzip and deflate HTTP bodies with bounded decompression. AAC and AAC+ require speaker decoder support. Saving a favorite does not contact the station or bypass playback checks.
+The relay forwards audio without transcoding. Gateway 1.9.0 handles absent or zero ICY metadata intervals and strips interleaved metadata from positive intervals. It accepts identity, gzip and deflate HTTP bodies with bounded decompression. AAC and AAC+ require speaker decoder support. Saving a favorite does not contact the station or bypass playback checks.
 
 ### Playback status and errors
 
@@ -157,13 +157,13 @@ From a source checkout, build with `docker build -t reflow-local:dev .` and chan
 
 ## Spotify Cast controls
 
-### Experimental device pin (development builds after 1.8.4)
+### Device certificate pin (v1.9.0 and later)
 
 This mode is for receivers that sign a fresh challenge with a separate device certificate. It can tolerate changes to the short-lived TLS certificate while keeping the receiver identity pinned. A live SJ9 passed enrollment and a separate device-only handshake. Renewal has only been simulated so far.
 
 1. Start with a working, independently verified TLS pin as described below. Keep your existing private Compose file for rollback.
 2. On a trusted LAN machine with Python 3.12 and cryptography 50 or newer, set the private environment variables `MUSICFLOW_SPEAKER` and `MUSICFLOW_CAST_SHA256` to those verified values. From this checkout run `python -m tools.enroll_cast`. It only contacts that device on TCP 8009.
-3. In a compatible build replace the entire `MUSICFLOW_CAST_SHA256` line with the printed `MUSICFLOW_CAST_DEVICE_SHA256` line. Never set both. Keep this value private. Recreate the gateway and check Cast status using an existing session.
+3. In your private Compose file replace the entire `MUSICFLOW_CAST_SHA256` line with the printed `MUSICFLOW_CAST_DEVICE_SHA256` line. Never set both. Keep this value private. Recreate the gateway and check Cast status using an existing session.
 4. If authentication fails, check the device, network and system time. Never enroll a new identity on an unverified connection. A changed device certificate requires independent verification and enrollment.
 
 ### Original TLS certificate pin
@@ -176,7 +176,7 @@ On a trusted network, verify the soundbar's address and obtain its certificate f
 openssl s_client -connect 192.0.2.29:8009 </dev/null 2>/dev/null | openssl x509 -noout -fingerprint -sha256
 ```
 
-Copy the 64 hexadecimal digits after the equals sign, removing colons. In your private Compose file, add `MUSICFLOW_CAST_SHA256: "<64 hex digits>"` under the gateway's existing `environment` and recreate the container using a build with this feature. Leave it unset for metadata and speaker controls only. Never copy someone else's fingerprint. If it changes, check the device and address again before replacing it.
+Copy the 64 hexadecimal digits after the equals sign, removing colons. In your private Compose file, add `MUSICFLOW_CAST_SHA256: "<64 hex digits>"` under the gateway's existing `environment` and recreate the container using a build with this feature. Leave both Cast pins unset for metadata and speaker controls only. Never copy someone else's fingerprint. If it changes, check the device and address again before replacing it.
 
 The web player asks the receiver which controls are available. Pause, resume, previous and next apply to the existing session only. Previous may restart the current track depending on Spotify's queue. If an action is unconfirmed, check Spotify before pressing it again. When dashboards request status at the same time, Reflow automatically retries busy status reads. Playback commands are never retried. **Check Cast again** reads status without repeating the action.
 
@@ -234,7 +234,7 @@ The gateway fetches matching streams from Music Assistant and serves the SJ9 a s
 
 ### Web and Android artwork option
 
-Gateway 1.8.4 displays covers, portraits and station logos in the web player using the same artwork service as Android 0.8.0. Expand Source & metadata for track information. Radio stream details include reported and measured quality when available. Set `MUSICFLOW_ARTWORK: "true"` in the gateway environment to opt in. For a matching Spotify Cast album or track, the gateway first requests the current SJ9 cover from i.scdn.co. Direct Spotify covers can be up to 1 MiB. All other images retain the 256 KiB limit. The phone needs no Spotify login or external image connection. For other lookups or when direct artwork fails, the gateway sends artist and album or track names to Apple iTunes Search, artist names to English Wikipedia, and station labels to Radio Browser. Image hosts including third-party station sites see the gateway's public IP. Use public labels only. Set the option to "false" for local images only.
+Gateway 1.9.0 displays covers, portraits and station logos in the web player using the same artwork service as Android 0.8.0. Expand Source & metadata for track information. Radio stream details include reported and measured quality when available. Set `MUSICFLOW_ARTWORK: "true"` in the gateway environment to opt in. For a matching Spotify Cast album or track, the gateway first requests the current SJ9 cover from i.scdn.co. Direct Spotify covers can be up to 1 MiB. All other images retain the 256 KiB limit. The phone needs no Spotify login or external image connection. For other lookups or when direct artwork fails, the gateway sends artist and album or track names to Apple iTunes Search, artist names to English Wikipedia, and station labels to Radio Browser. Image hosts including third-party station sites see the gateway's public IP. Use public labels only. Set the option to "false" for local images only.
 
 For radio tracks, a cover request can confirm reversed artist and title fields. The next status refresh uses that correction for the matching relay track while cached. Collaboration spellings such as “and” and “&” are compared, and a missing group portrait can fall back to the first performer. Station searches ignore common quality suffixes and prefer matching stream hosts or country codes locally. Favorite URLs are never sent to the directory.
 

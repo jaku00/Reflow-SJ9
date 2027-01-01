@@ -125,8 +125,8 @@
         </div>
         <details id="cast-help" class="flux" hidden>
           <summary>How to restore Cast controls</summary>
-          <p>Playback can continue in Spotify. Confirm the speaker address and identity on your trusted LAN. Check its current SHA-256 certificate fingerprint on port 8009 against MUSICFLOW_CAST_SHA256 in your private Compose file.</p>
-          <p>If you verified a certificate change, update that setting and recreate the gateway container. If unsure, leave controls disabled. Retrying alone cannot change the saved fingerprint.</p>
+          <p>Playback can continue in Spotify. Confirm the speaker address and identity on your trusted LAN. For MUSICFLOW_CAST_SHA256, verify the current TLS fingerprint on port 8009. For MUSICFLOW_CAST_DEVICE_SHA256, check the system clock and device identity. Never substitute the TLS fingerprint for a device pin.</p>
+          <p>If the device identity changed, follow the README enrollment steps. After independent verification, update only the appropriate pin and recreate the gateway container. If unsure, leave controls disabled. Retrying alone cannot change the saved fingerprint.</p>
         </details>
         <span id="cast-error" role="alert" class="petit erreur" hidden></span>
         <button id="cast-retry" class="bouton" hidden>Check Cast again</button>
