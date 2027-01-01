@@ -82,6 +82,11 @@ class HttpServer:
         self.cast_pin = os.getenv("MUSICFLOW_CAST_SHA256", "").strip().lower()
         if self.cast_pin and not re.fullmatch("[0-9a-f]{64}", self.cast_pin):
             raise ValueError("Invalid MUSICFLOW_CAST_SHA256")
+        self.device_pin = os.getenv("MUSICFLOW_CAST_DEVICE_SHA256", "").strip().lower()
+        if self.device_pin and not re.fullmatch("[0-9a-f]{64}", self.device_pin):
+            raise ValueError("Invalid MUSICFLOW_CAST_DEVICE_SHA256")
+        if self.device_pin and self.cast_pin:
+            raise ValueError("Configure only one Cast identity method")
         self._cast_lock = asyncio.Lock()
         self.ma_origin = os.getenv("MUSICFLOW_MA_ORIGIN", "").strip().removesuffix("/")
         if self.ma_origin and not valid_origin(self.ma_origin):
@@ -382,7 +387,7 @@ class HttpServer:
             return await self._send(writer, 200, [s.state for s in m.speakers.values()])
         if path == "/api/meta" and method == "GET":
             return await self._send(writer, 200, {"functions": FUNCTION_LABELS, "eq_presets": p.EQ_PRESETS,
-                "spotify_cast": bool(self.cast_pin),
+                "spotify_cast": bool(self.cast_pin or self.device_pin),
                 "eq_max": {"bass": p.EQ_BASS_MAX, "treble": p.EQ_TREBLE_MAX, "balance": p.EQ_BALANCE_MAX}})
         if path == "/api/scan" and method == "POST":
             if getattr(m, "_scan_lock", None) is not None and m._scan_lock.locked():
@@ -404,13 +409,13 @@ class HttpServer:
                 value = validate_command(parts[4], payload.get("value"))
                 if parts[4].startswith("cast_"):
                     state = spk.state
-                    if (not self.cast_pin or not state.get("online") or spk.host != m.target[0]
+                    if (not (self.cast_pin or self.device_pin) or not state.get("online") or spk.host != m.target[0]
                             or state.get("function") != 14 or state.get("play", {}).get("app") != "Spotify"):
                         return await self._send(writer, 409, {"error": "Spotify Cast is unavailable"})
                     if self._cast_lock.locked():
                         return await self._send(writer, 429, {"error": "Cast request in progress"})
                     async with self._cast_lock:
-                        result = await cast.control(m.target[0], self.cast_pin, parts[4][5:])
+                        result = await cast.control(m.target[0], self.cast_pin, parts[4][5:], self.device_pin)
                     return await self._send(writer, 200, result)
                 name = payload.get("name")
                 if name is not None:

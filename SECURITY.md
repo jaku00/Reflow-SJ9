@@ -70,7 +70,11 @@ The gateway writes favorites.ini, its backup and temporary files under /data as 
 
 ## Optional Spotify Cast controls
 
-Disabled without a configured SHA-256 pin. A private, trusted first observation of the SJ9 certificate is required. The receiver uses a device certificate, so the client checks the exact leaf certificate hash before sending Cast messages instead of using public CA validation. First contact cannot establish identity on an untrusted LAN. A changed certificate fails closed.
+Disabled without a configured SHA-256 pin. The two pin modes are mutually exclusive.
+
+Development device mode pins the exact DER device certificate enrolled through an already pinned TLS connection. Before any control or media messages, the receiver must sign a fresh 16-byte nonce concatenated with the current connection’s TLS certificate. Verification requires RSA (at least 2048 bits), PKCS#1 v1.5, SHA-256, the enrolled certificate and its validity window. Only a fixed authentication challenge is sent before the proof. There is no automatic trust update, fallback to another mode, manufacturer root validation or revocation check. Trust derives from the original verified enrollment. Compromised or replaced devices require removing the pin.
+
+In original TLS mode, a private, trusted first observation of the SJ9 certificate is required. The receiver uses a device certificate, so the client checks the exact leaf certificate hash before sending Cast messages instead of using public CA validation. First contact cannot establish identity on an untrusted LAN. A changed certificate fails closed.
 
 Only the configured speaker on TCP 8009 is contacted. The gateway checks both the Music Flow input and the active Cast receiver app before controlling an existing media session. The five JSON POST actions (`cast_status`, `cast_pause`, `cast_play`, `cast_next`, `cast_previous`) accept no parameters and share normal Host, Origin and subnet checks. Any authorized LAN client can operate that session. No launch, media loading, arbitrary Cast messages, account credentials or Cast volume changes are supported. The API returns available controls only. It does not expose raw Cast replies.
 

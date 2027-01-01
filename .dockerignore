@@ -1,5 +1,6 @@
 **
 !Dockerfile
+!cast-requirements.txt
 !musicflow/
 !musicflow/**
 **/__pycache__

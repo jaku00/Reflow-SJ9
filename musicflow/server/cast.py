@@ -105,7 +105,7 @@ async def _open(host, ctx):
     return await asyncio.open_connection(host, 8009, ssl=ctx, ssl_shutdown_timeout=1)
 
 
-async def connect(host, pin):
+async def connect(host, pin, device_pin=""):
     # Cast receivers use device certificates. Authenticate the exact DER pin
     # before sending any Cast messages, independent of the public CA store.
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
@@ -113,9 +113,15 @@ async def connect(host, pin):
     ctx.verify_mode = ssl.CERT_NONE
     reader, writer = await _open(host, ctx)
     cert = writer.get_extra_info("ssl_object").getpeercert(binary_form=True)
-    if not cert or not secrets.compare_digest(hashlib.sha256(cert).hexdigest(), pin):
+    try:
+        if cert and device_pin:
+            from .device_auth import challenge
+            await challenge(reader, writer, cert, device_pin)
+        elif not cert or not secrets.compare_digest(hashlib.sha256(cert).hexdigest(), pin):
+            raise CastError("Cast certificate mismatch")
+    except BaseException:
         writer.close()
-        raise CastError("Cast certificate mismatch")
+        raise
     return Channel(reader, writer)
 
 
@@ -147,11 +153,11 @@ def _changed(action, before, after):
     return False
 
 
-async def control(host, pin, action):
+async def control(host, pin, action, device_pin=""):
     """Send at most one command. Acknowledgements may still describe the old track."""
     try:
         async with asyncio.timeout(7):
-            channel = await connect(host, pin)
+            channel = await connect(host, pin, device_pin)
             try:
                 target, status = await channel.session()
                 if action != "status":

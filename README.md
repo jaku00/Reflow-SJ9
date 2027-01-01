@@ -32,7 +32,7 @@ Original license is retained. The source archive identifier was recorded, not in
 - Web UI supports playback, stop, volume, mute, inputs, sound controls and shared station favorites.
 - Direct mode sends the station URL to the SJ9. Relay mode fetches live MP3, AAC or AAC+ on the gateway and sends a temporary local HTTP URL to the SJ9.
 - When the SJ9 reports Spotify via Google Cast, the web player shows the track, artist, album and duration when available. Start playback from Spotify's device picker. Reflow keeps speaker volume and mute available. [Optional Cast controls](#spotify-cast-controls) add pause, resume and track changes. **Open Spotify** opens the Spotify website only when clicked. Reflow uses gateway artwork when enabled and needs no Spotify credentials. A certificate mismatch disables Cast commands. Expand the recovery instructions and verify the device before updating your pin.
-- The gateway image contains no AirConnect, AirPlay subprocess, Home Assistant gateway integration, MQTT, Spotify client, CLI or extra PyPI dependencies.
+- The gateway image contains no AirConnect, AirPlay subprocess, Home Assistant gateway integration, MQTT, Spotify client or CLI. The development image uses checksum-pinned Python wheels for Cast device authentication.
 - Existing HA Music Assistant LG MusicFlow (Legacy) is untouched; concurrent controller compatibility needs testing.
 
 ## Prebuilt live gateway with audio relay
@@ -156,6 +156,17 @@ From a source checkout, build with `docker build -t reflow-local:dev .` and chan
 7. Save a favorite and check the same list from another browser.
 
 ## Spotify Cast controls
+
+### Experimental device pin (development builds after 1.8.4)
+
+This mode is for receivers that sign a fresh challenge with a separate device certificate. It can tolerate changes to the short-lived TLS certificate while keeping the receiver identity pinned. A live SJ9 passed enrollment and a separate device-only handshake. Renewal has only been simulated so far.
+
+1. Start with a working, independently verified TLS pin as described below. Keep your existing private Compose file for rollback.
+2. On a trusted LAN machine with Python 3.12 and cryptography 50 or newer, set the private environment variables `MUSICFLOW_SPEAKER` and `MUSICFLOW_CAST_SHA256` to those verified values. From this checkout run `python -m tools.enroll_cast`. It only contacts that device on TCP 8009.
+3. In a compatible build replace the entire `MUSICFLOW_CAST_SHA256` line with the printed `MUSICFLOW_CAST_DEVICE_SHA256` line. Never set both. Keep this value private. Recreate the gateway and check Cast status using an existing session.
+4. If authentication fails, check the device, network and system time. Never enroll a new identity on an unverified connection. A changed device certificate requires independent verification and enrollment.
+
+### Original TLS certificate pin
 
 Start a playlist on the SJ9 using Spotify's device picker. The Music Flow commands used for radio did not control Spotify on the tested SJ9. To enable direct controls for an existing Spotify Cast session, allow the gateway to reach **only the configured speaker** on TCP 8009. No additional listening port or container is needed.
 

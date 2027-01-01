@@ -19,7 +19,10 @@ RUN set -eu; \
         | awk 'system("[ -e /usr/local/lib/" $1 " ]") == 0 { next } { print "so:" $1 }' \
         | xargs -rt apk add --no-network --virtual .python-rundeps; \
     if apk info -e sqlite-libs; then exit 1; fi
-# The gateway has no PyPI dependencies, so the runtime needs no package installer.
+# Pinned CPython 3.12 AMD64 wheels for Cast DeviceAuth. No runtime installer.
+COPY cast-requirements.txt /tmp/cast-requirements.txt
+RUN python -m pip install --no-cache-dir --require-hashes --only-binary=:all: -r /tmp/cast-requirements.txt \
+    && python -c "from cryptography import x509; from cryptography.hazmat.primitives.asymmetric import rsa"
 RUN python -m pip uninstall --yes --root-user-action=ignore pip \
     && rm -rf /usr/local/lib/python3.12/ensurepip \
     && mkdir -m 0700 /data && chown 10001:10001 /data
