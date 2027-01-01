@@ -66,6 +66,14 @@ code { font-size: 12.5px; }
   border: 1px solid rgba(255,255,255,.22); background: linear-gradient(150deg, rgba(255,255,255,.16), rgba(255,255,255,.03)) center / cover no-repeat;
   box-shadow: inset 0 1px 0 rgba(255,255,255,.25), 0 18px 40px rgba(0,0,0,.3);
   transform: scale(.9); transition: transform .6s var(--ease); }
+#artwork { position: relative; }
+#cover-image { position: absolute; inset: 0; width: 100%; height: 100%; border-radius: inherit; object-fit: cover; z-index: 1; background: #101523; }
+#cover-image.logo { object-fit: contain; }
+#picture-badges:not([hidden]) { display: flex; justify-content: center; gap: 8px; }
+#picture-badges img { width: 48px; height: 48px; border-radius: 50%; object-fit: cover; border: 1px solid #ffffff50; }
+#station-image { object-fit: contain; background: white; }
+#cast-help, #media-fields td { overflow-wrap: anywhere; text-align: left; }
+#cast-help { font-size: 13px; line-height: 1.5; }
 .pochette.en-lecture { transform: none; }
 .pochette.spotify-cover { background: #09262d url("fonds/aurora.svg") center / cover; }
 .spotify-cover .pochette-ic { display: none; }

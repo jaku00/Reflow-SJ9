@@ -216,7 +216,10 @@ async function pollRelay() {
     if (id !== pollId) return;
     relayInfo = info.relay;
     const now = info.now_playing || null;
-    if (JSON.stringify(now) !== JSON.stringify(nowPlaying)) { nowPlaying = now; render(); }
+    const enabled = info.artwork === true;
+    const changed = enabled !== picturesEnabled;
+    picturesEnabled = enabled;
+    if (changed || JSON.stringify(now) !== JSON.stringify(nowPlaying)) { nowPlaying = now; render(); }
     if (relayInfo.active && relayWasActive === false) commandError = "";
     relayWasActive = !!relayInfo.active;
     renderDiagnosis();
@@ -226,6 +229,7 @@ async function pollRelay() {
 
 /* ================================================================== station, track and stream format
    Station text is untrusted: only ever assign it to textContent. */
+let picturesEnabled = false;
 let nowPlaying = null; // now_playing from /api/info, null without a station session
 function describeNow(now, s) {
   const none = { radio: false, summary: "" };
@@ -346,6 +350,7 @@ async function checkCast(action = "status") {
   const key = castKey;
   const generation = castGeneration;
   const status = action === "status";
+  $("cast-help").hidden = true;
   $("cast-error").hidden = $("cast-retry").hidden = true;
   if (status) $("cast-transport").hidden = true;
   $("cast-fallback").hidden = !!key;
@@ -368,12 +373,65 @@ async function checkCast(action = "status") {
   } catch (e) {
     if (generation !== castGeneration) return;
     $("cast-transport").hidden = true;
+    $("cast-help").hidden = e.message !== "Cast certificate mismatch";
     $("cast-error").textContent = e.message;
     $("cast-error").hidden = $("cast-retry").hidden = $("cast-fallback").hidden = false;
   } finally {
     castBusy = false;
     $("cast-retry").onclick = () => checkCast();
     if (generation !== castGeneration) return checkCast(); // only refresh capabilities
+  }
+}
+
+let pictureKey = "", pictureGeneration = 0;
+function safePicture(data) {
+  return typeof data === "string" && data.length <= 1500000 &&
+    /^data:image\/(?:jpeg|png);base64,[A-Za-z0-9+/]+={0,2}$/.test(data);
+}
+async function showPictures(media) {
+  const key = JSON.stringify(media);
+  if (key === pictureKey) return;
+  pictureKey = key;
+  const generation = ++pictureGeneration;
+  const cover = $("cover-image"), artist = $("artist-image"), logo = $("station-image");
+  const badges = $("picture-badges");
+  badges.hidden = true;
+  for (const img of [cover, artist, logo]) {
+    img.hidden = true;
+    img.removeAttribute("src");
+  }
+  if (!media) return;
+  const current = () => generation === pictureGeneration;
+  async function load(kind, name, performer = "") {
+    if (!media.enabled || !name || !current()) return "";
+    try {
+      const result = await api("artwork", {kind, name, artist: performer});
+      return safePicture(result.image) ? result.image : "";
+    } catch { return ""; }
+  }
+  async function display(img, data, label, station = false) {
+    if (!data || !current()) return false;
+    const probe = new Image();
+    probe.src = data;
+    try { await probe.decode(); } catch { return false; }
+    if (!current()) return false;
+    img.src = data;
+    img.alt = label;
+    img.title = label;
+    img.classList.toggle("logo", station);
+    img.hidden = false;
+    if (img !== cover) badges.hidden = false;
+    return true;
+  }
+  const {album, title, artist: performer, station} = media;
+  const embedded = safePicture(media.art) ? media.art : "";
+  const main = embedded || (performer && (album || title)
+    ? load(album ? "ALBUM" : "TRACK", album || title, performer) : "");
+  const portrait = performer ? load("ARTIST", performer) : "";
+  const hasCover = await display(cover, await main, album || title || "Cover");
+  await display(artist, await portrait, performer);
+  if (station && current()) {
+    await display(hasCover ? logo : cover, await load("STATION", station), station, true);
   }
 }
 
@@ -396,6 +454,7 @@ function render() {
   $("speaker").hidden = !s;
   const etat = $("etat");
   if (!s) {
+    showPictures(null);
     $("name").textContent = "Music Flow";
     $("meta").textContent = "Looking for speaker…";
     etat.innerHTML = '<i class="dot attente"></i><span>Searching…</span>';
@@ -440,6 +499,26 @@ function render() {
   $("subtitle").textContent = spotify ? details || "Google Cast"
     : labels[play.state] || (now.radio ? now.subtitle : details || play.state) || "";
   const poch = $("artwork");
+  const active = s.online && ["playing", "paused", "buffering"].includes(play.state);
+  const media = now.radio ? nowPlaying : play;
+  showPictures(active ? {id:s.id, input:s.function, title:media.title, artist:media.artist,
+    album:media.album, station:now.radio && nowPlaying.station_origin !== "host" ? now.station : "",
+    art:media.art, enabled:picturesEnabled, spotify} : null);
+  const fields = [["Input", spotify ? "Google Cast" : source], ["App", play.app],
+    ["Stream", nowPlaying && s.function === 0 ? ({relay:"Radio relay", direct:"Direct", music_assistant:"Music Assistant relay"})[nowPlaying.path] : ""],
+    ["Station", now.radio ? now.station : ""], ["Title", media.title], ["Artist", media.artist],
+    ["Album", media.album], ["Duration", !now.radio && duration ? duration.slice(3) : ""],
+    ["Quality", now.summary ? "" : "Not reported"]];
+  $("media-details").hidden = !active;
+  $("media-fields").replaceChildren(...fields.filter(([,v]) => active && v).map(([label, value]) => {
+    const row = document.createElement("tr");
+    for (const [tag, text] of [["th", label], ["td", value]]) {
+      const cell = document.createElement(tag);
+      cell.textContent = text;
+      row.append(cell);
+    }
+    return row;
+  }));
   poch.classList.toggle("spotify-cover", spotify);
   poch.classList.toggle("en-lecture", joue);
   poch.classList.toggle("radio", now.radio);

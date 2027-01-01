@@ -207,6 +207,8 @@ async function concurrentCast() {
   }, () => assert.fail("Certificate errors must not be retried"));
   await mismatch.showCast(speaker, true);
   assert.equal(mismatch.$("cast-error").textContent, "Cast certificate mismatch");
+  assert.equal(mismatch.$("cast-help").hidden, false);
+  assert.equal(persistent.$("cast-help").hidden, true);
 
   // Return to the same song after leaving Cast while a retry is sleeping.
   let resume, reads = 0;
@@ -224,7 +226,42 @@ async function concurrentCast() {
   assert.equal(stale.$("cast-pause").disabled, false);
 }
 
+async function testPictures() {
+  const elements = {};
+  const view = id => elements[id] ||= {classList:{toggle(){}}, removeAttribute() { delete this.src; }};
+  const calls = [];
+  let release;
+  const old = new Promise(resolve => { release = resolve; });
+  const image = "data:image/jpeg;base64,AAAA";
+  const ui = {$:view, Image:class {async decode(){}}, api:async (path, body) => {
+    assert.equal(path, "artwork");
+    calls.push(body.kind);
+    if (body.name === "Old") return old;
+    if (body.name === "External") return {image:"https://example.org/private"};
+    return {image};
+  }};
+  vm.runInNewContext(src.slice(src.indexOf("let pictureKey"),src.indexOf("function renderEnceintes")),ui);
+  const song = {title:"Song", artist:"Singer", album:"Old", enabled:true};
+  await ui.showPictures({...song,enabled:false});
+  assert.equal(calls.length,0);
+  const pending = ui.showPictures(song);
+  await ui.showPictures({...song,album:"New"});
+  release({image:"data:image/jpeg;base64,BBBB"});
+  await pending;
+  assert.equal(view("cover-image").src,image);
+  assert.equal(view("artist-image").hidden,false);
+  await ui.showPictures({station:"Radio",enabled:true});
+  assert.equal(view("cover-image").alt,"Radio");
+  assert.equal(view("artist-image").hidden,true);
+  await ui.showPictures({station:"External",enabled:true});
+  assert.equal(view("cover-image").hidden,true);
+  await ui.showPictures({...song,album:"New"});
+  await ui.showPictures(null);
+  assert.equal(view("cover-image").src,undefined);
+  assert.equal(view("picture-badges").hidden,true);
+}
 async function test() {
+  await testPictures();
   await concurrentCast();
   nowPlayingCard();
   await diagnostics();

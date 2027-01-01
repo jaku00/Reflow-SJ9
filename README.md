@@ -8,7 +8,7 @@ Independent MIT-licensed fork of Reflow for one LG SJ9 soundbar.
 
 **[Install the single-container gateway](#single-container-setup)** with [docker-compose.yml](docker-compose.yml). It pulls the published image and stores favorites in the project folder. Replace the documentation addresses in your private copy. The separate [optional hardware-free check](SYNOLOGY-CHECK.md) uses test containers and is unnecessary for normal operation.
 
-**Docker gateway 1.8.3** and [Home Assistant releases](https://github.com/jaku00/Reflow-SJ9/releases) use independent versions.
+**Docker gateway 1.8.4** and [Home Assistant releases](https://github.com/jaku00/Reflow-SJ9/releases) use independent versions.
 
 ### Find a radio station (gateway 1.6.0)
 
@@ -31,7 +31,7 @@ Original license is retained. The source archive identifier was recorded, not in
 - Controls one LG Music Flow speaker via the original protocol.
 - Web UI supports playback, stop, volume, mute, inputs, sound controls and shared station favorites.
 - Direct mode sends the station URL to the SJ9. Relay mode fetches live MP3, AAC or AAC+ on the gateway and sends a temporary local HTTP URL to the SJ9.
-- When the SJ9 reports Spotify via Google Cast, the web player shows the track, artist, album and duration when available. Start playback from Spotify's device picker. Reflow keeps speaker volume and mute available. [Optional Cast controls](#spotify-cast-controls) add pause, resume and track changes. **Open Spotify** opens the Spotify website only when clicked. Reflow uses local artwork and needs no Spotify credentials.
+- When the SJ9 reports Spotify via Google Cast, the web player shows the track, artist, album and duration when available. Start playback from Spotify's device picker. Reflow keeps speaker volume and mute available. [Optional Cast controls](#spotify-cast-controls) add pause, resume and track changes. **Open Spotify** opens the Spotify website only when clicked. Reflow uses gateway artwork when enabled and needs no Spotify credentials. A certificate mismatch disables Cast commands. Expand the recovery instructions and verify the device before updating your pin.
 - The gateway image contains no AirConnect, AirPlay subprocess, Home Assistant gateway integration, MQTT, Spotify client, CLI or extra PyPI dependencies.
 - Existing HA Music Assistant LG MusicFlow (Legacy) is untouched; concurrent controller compatibility needs testing.
 
@@ -46,7 +46,7 @@ select the station again. See [SJ9 device checks](docs/sj9-playback.md).
 
 Open **Online services**. **Relay audio through gateway** starts checked and applies to pasted URLs and favorites. Uncheck for direct playback. Relay mode does not change volume. While the panel is open it shows transferred bytes and retries. The POST play_relay action accepts the same JSON as play_url. Stop ends the session and invalidates the URL.
 
-The relay forwards audio without transcoding. Gateway 1.8.3 handles absent or zero ICY metadata intervals and strips interleaved metadata from positive intervals. It accepts identity, gzip and deflate HTTP bodies with bounded decompression. AAC and AAC+ require speaker decoder support. Saving a favorite does not contact the station or bypass playback checks.
+The relay forwards audio without transcoding. Gateway 1.8.4 handles absent or zero ICY metadata intervals and strips interleaved metadata from positive intervals. It accepts identity, gzip and deflate HTTP bodies with bounded decompression. AAC and AAC+ require speaker decoder support. Saving a favorite does not contact the station or bypass playback checks.
 
 ### Playback status and errors
 
@@ -191,7 +191,7 @@ Get the actual speaker ID from GET /api/speakers; URL-encode it for routing. For
 ## Security and test limitations
 
 - No writable settings API or process-launching bridge installed. No authentication by request; any allowed LAN client can send commands. HTTP is plaintext. Do not expose this service outside the trusted LAN. Host networking shares the host network namespace.
-- Host and Origin checks, source subnet restriction, JSON body/type validation and size/time/connection limits reduce attack surface; not a substitute for authentication or a formal security audit. Arbitrary HTTP(S) stream URLs are sent to the speaker, including local URLs, so trusted clients only. Remote artwork requests are disabled by default. See the Android artwork option below.
+- Host and Origin checks, source subnet restriction, JSON body/type validation and size/time/connection limits reduce attack surface; not a substitute for authentication or a formal security audit. Arbitrary HTTP(S) stream URLs are sent to the speaker, including local URLs, so trusted clients only. Remote artwork requests are disabled by default. See the web and Android artwork option below.
 - Container runs with a numeric unprivileged user, read-only root filesystem, no Linux capabilities and no-new-privileges. Only the dedicated favorites volume is writable.
 - The default Python base is digest-pinned. GitHub Actions scans both Docker images with Trivy before publication and blocks critical findings with available fixes. Review remaining findings and refresh the digest for security updates.
 - GitHub Actions runs isolated Docker tests before publication. A temporary PC relay demonstrated audible live weather radio playback on an SJ9. The DSM MP3 relay was also confirmed audible. SJ9 AAC and AAC+ decoding remains unverified.
@@ -221,9 +221,9 @@ Set MUSICFLOW_MA_ORIGIN to the exact same private HTTP origin as in HACS 1.1.0, 
 
 The gateway fetches matching streams from Music Assistant and serves the SJ9 a short-lived URL on the existing gateway port. No transcoding is performed. In /api/info check music_assistant_relay, then relay.source (music_assistant), received, sent and error. The byte counts include speaker probes and do not prove audible playback. The relay supports sequential playback, not arbitrary seeking or HLS.
 
-### Android artwork option
+### Web and Android artwork option
 
-Gateway 1.8.3 and Android 0.8.0 support automatic pictures. Set `MUSICFLOW_ARTWORK: "true"` in the gateway environment to opt in. For a matching Spotify Cast album or track, the gateway first requests the current SJ9 cover from i.scdn.co. Direct Spotify covers can be up to 1 MiB. All other images retain the 256 KiB limit. The phone needs no Spotify login or external image connection. For other lookups or when direct artwork fails, the gateway sends artist and album or track names to Apple iTunes Search, artist names to English Wikipedia, and station labels to Radio Browser. Image hosts including third-party station sites see the gateway's public IP. Use public labels only. Set the option to "false" for local images only.
+Gateway 1.8.4 displays covers, portraits and station logos in the web player using the same artwork service as Android 0.8.0. Expand Source & metadata for track information. Radio stream details include reported and measured quality when available. Set `MUSICFLOW_ARTWORK: "true"` in the gateway environment to opt in. For a matching Spotify Cast album or track, the gateway first requests the current SJ9 cover from i.scdn.co. Direct Spotify covers can be up to 1 MiB. All other images retain the 256 KiB limit. The phone needs no Spotify login or external image connection. For other lookups or when direct artwork fails, the gateway sends artist and album or track names to Apple iTunes Search, artist names to English Wikipedia, and station labels to Radio Browser. Image hosts including third-party station sites see the gateway's public IP. Use public labels only. Set the option to "false" for local images only.
 
 For radio tracks, a cover request can confirm reversed artist and title fields. The next status refresh uses that correction for the matching relay track while cached. Collaboration spellings such as “and” and “&” are compared, and a missing group portrait can fall back to the first performer. Station searches ignore common quality suffixes and prefer matching stream hosts or country codes locally. Favorite URLs are never sent to the directory.
 

@@ -89,13 +89,21 @@
         <strong>Spotify</strong>
         <span><svg class="ico-16" aria-hidden="true"><use href="#i-cast"/></svg> Google Cast</span>
       </div>
-      <div class="pochette" id="artwork"><svg class="pochette-ic"><use href="#i-note" id="art-glyph"/></svg><span class="initiales" id="initials" aria-hidden="true"></span></div>
+      <div class="pochette" id="artwork"><img id="cover-image" alt="Album cover" hidden><svg class="pochette-ic"><use href="#i-note" id="art-glyph"/></svg><span class="initiales" id="initials" aria-hidden="true"></span></div>
+      <div id="picture-badges" hidden>
+        <img id="artist-image" alt="Artist portrait" hidden>
+        <img id="station-image" alt="Station logo" hidden>
+      </div>
       <p class="station" id="station" hidden></p>
       <div class="titre-piste">
         <b id="title">—</b>
         <span class="discret" id="subtitle"></span>
       </div>
       <div id="spotify-status" role="status" hidden></div>
+      <details class="flux" id="media-details" hidden>
+        <summary>Source &amp; metadata</summary>
+        <table class="infos"><tbody id="media-fields"></tbody></table>
+      </details>
       <details class="flux" id="stream-details" hidden>
         <summary><span id="stream-summary"></span></summary>
         <table class="infos">
@@ -115,6 +123,11 @@
           <button class="bouton-lecture" id="cast-pause" aria-label="Pause Spotify" hidden><svg><use href="#i-pause"/></svg></button>
           <button class="bouton-rond grand-rond" id="cast-next" aria-label="Next Spotify track" hidden><svg><use href="#i-next"/></svg></button>
         </div>
+        <details id="cast-help" class="flux" hidden>
+          <summary>How to restore Cast controls</summary>
+          <p>Playback can continue in Spotify. Confirm the speaker address and identity on your trusted LAN. Check its current SHA-256 certificate fingerprint on port 8009 against MUSICFLOW_CAST_SHA256 in your private Compose file.</p>
+          <p>If you verified a certificate change, update that setting and recreate the gateway container. If unsure, leave controls disabled. Retrying alone cannot change the saved fingerprint.</p>
+        </details>
         <span id="cast-error" role="alert" class="petit erreur" hidden></span>
         <button id="cast-retry" class="bouton" hidden>Check Cast again</button>
         <div id="cast-fallback">

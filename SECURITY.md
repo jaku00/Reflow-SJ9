@@ -22,7 +22,7 @@ The optional [AirPlay bridge](airconnect/README.md) is instead compiled from exa
 - https://www.openssl-library.org/news/openssl-3.5-notes/index.html
 
 ## Remaining risk
-The service accepts unauthenticated control requests from the allowed LAN. It is not designed for WAN or guest access. Host networking removes network namespace isolation. User-allowed URLs may cause the speaker itself to make network requests; external artwork disabled on the UI. Legacy protocol encryption uses shared static key material and is not end-to-end authentication. Physical speaker behavior not known. The default Python base is digest-pinned. GitHub Actions scans both Docker images with Trivy before publication and blocks critical findings with available fixes. Review remaining findings and refresh the digest for security updates. Local tests are not a penetration test.
+The service accepts unauthenticated control requests from the allowed LAN. It is not designed for WAN or guest access. Host networking removes network namespace isolation. User-allowed URLs may cause the speaker itself to make network requests; the dashboard uses only embedded or gateway-served artwork. Legacy protocol encryption uses shared static key material and is not end-to-end authentication. Physical speaker behavior not known. The default Python base is digest-pinned. GitHub Actions scans both Docker images with Trivy before publication and blocks critical findings with available fixes. Review remaining findings and refresh the digest for security updates. Local tests are not a penetration test.
 
 ## Container image findings (2026-12-28)
 
@@ -86,7 +86,7 @@ Audio requests require the configured speaker IP and a temporary random path on 
 
 ### Station text
 
-Station names and ICY titles are untrusted. The gateway removes control and formatting characters, words containing a link or a query string, and everything beyond 80 characters for names or 200 for titles. The web interface assigns them as plain text only. StreamUrl and artwork are ignored and never requested. Cards without artwork use initials.
+Station names and ICY titles are untrusted. The gateway removes control and formatting characters, words containing a link or a query string, and everything beyond 80 characters for names or 200 for titles. The web interface assigns them as plain text only. ICY StreamUrl and embedded station artwork links are ignored. Opt-in label searches are described below. Cards without artwork use initials.
 
 Playback errors and the `relay` section of /api/info still contain no URL, host or address, so they can be shared. `now_playing` is separate. It may contain the public DNS name of a station relayed without any other name, never its port, path or query, an IP address or a Music Assistant address. The gateway does not show the host of a direct URL because it can be private. The web interface sends that host as the name when a user pastes a direct URL without one. Clients on the trusted LAN can already read complete favorite URLs.
 
