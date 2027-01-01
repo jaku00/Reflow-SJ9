@@ -227,11 +227,19 @@ private fun Reflow(initialHost: String, initialPort: String, save: (Gateway) -> 
                         }
                         Text(current.title,color=Color.White,fontWeight=FontWeight.Bold,fontSize=25.sp)
                         if(current.artist.isNotBlank()) Text(current.artist,color=lavender,fontSize=18.sp)
+                        if (current.spotify != null) {
+                            val album = listOfNotNull(current.details["Album"],current.details["Duration"])
+                            if (album.isNotEmpty()) Text(album.joinToString(" · "),color=soft)
+                        }
                     }
+                    if (screen == page && savedGateway != null && current.spotify != null)
+                        Glass { SpotifyPanel(savedGateway.spotify,current.spotify) }
                     Glass {
                         Text("Source & quality",color=lavender,fontWeight=FontWeight.Bold)
                         current.details.forEach { (k,v) -> Detail(k,v) }
                     }
+                    if (screen == page && savedGateway != null && current.spotify == null)
+                        Glass { SpotifyPanel(savedGateway.spotify,null) }
                 }
             }
         }
@@ -357,7 +365,8 @@ private fun RadioScreen(gateway: Gateway, status: Status?, sending: Boolean, bus
                         .filter { it.isNotBlank() }.joinToString(" · ")
                 },color=if(online) mint else soft,maxLines=2,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                 if (notice.isNotBlank()) Text(notice,color=soft,maxLines=2,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-                Button({ send(null) },Modifier.fillMaxWidth().heightIn(min=50.dp),enabled=online && !sending) {
+                Button({ send(null) },Modifier.fillMaxWidth().heightIn(min=50.dp),
+                    enabled=online && !sending && status?.spotify == null) {
                     Text("■   Stop")
                 }
             }

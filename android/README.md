@@ -1,4 +1,4 @@
-# Reflow Android v0.5.0 preview
+# Reflow Android v0.6.0 preview
 
 Requires Android 17 (API 37) or later. Open this directory as a Gradle project with Gradle 9.6.1, JDK 21, Android SDK 37.0 and Build Tools 37.0.0. Run `gradle testDebugUnitTest lintDebug assembleDebug`. Install `build/outputs/apk/debug/Reflow-debug.apk`. Keep the same local debug keystore for test upgrades.
 
@@ -20,6 +20,14 @@ Open **Radio → Find a station**. Choose **Radio Browser** and enter at least t
 
 Select a result to inspect the directory, station, country, host, codec and stream address. GitHub codecs are unverified until playback. **Play on SJ9** replaces current audio through the gateway relay. It never writes to favorites. Stop on the Radio screen. If rate-limited, wait a few seconds before searching again.
 
+## Spotify on Google Cast
+
+On Player, tap **Open Spotify** to launch the installed Spotify app. Start a playlist there, choose the SJ9 from Devices and return to Reflow. The phone does not supply audio through Reflow. Closing this remote sends no stop command. Radio needs no Spotify account or app.
+
+Reflow detects the Spotify app on Google Cast input 14 and shows reported track, artist, album, duration and playback state. It uses embedded artwork or a local fallback. No Spotify credentials, remote artwork requests or playlist URLs are sent to the radio relay.
+
+The gateway must have Cast control enabled with the correct speaker certificate pin. Available controls depend on the session. Previous may restart a track. A busy capability check can retry. Transport commands never retry automatically. If a change is unconfirmed, check Spotify before repeating it. **Check Cast again** only reads the supported actions.
+
 ## Sound and playback
 
 Player and Radio share a volume preview and a mute toggle. Drag the slider, then tap Apply to send a level from 0 to 100. Cancel discards the preview. If another controller changes the level or mute state, check the new reading before adjusting again. Muting does not send a volume command. Opening the app and reconnecting only read state.
@@ -28,6 +36,6 @@ While visible, the app polls the gateway about every 1.5 seconds after each succ
 
 ## Device checks
 
-Upgrade over v0.4.0, confirm saved settings, test LAN permission denial and recovery, then compare the list with the web dashboard. Test play, phone disconnection, reconnection and stop. Confirm audio separately from UI status.
+Upgrade over v0.5.0, confirm saved settings, test LAN permission denial and recovery, then compare the list with the web dashboard. Test play, phone disconnection, reconnection and stop. Confirm audio separately from UI status.
 
 GitHub prereleases are for direct testing. Future APKDock delivery is tracked in [#41](https://github.com/jaku00/Reflow-SJ9/issues/41). This build has no automatic updater.

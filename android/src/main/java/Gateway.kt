@@ -61,6 +61,7 @@ class Gateway private constructor(val host: String, val port: Int) {
     fun read() = snapshot { request(it,null) }
     val radio = RadioApi(::request)
     val sound = SoundApi(::read, ::request)
+    val spotify = SpotifyApi(::read, ::request)
 }
 
 data class Status(val version: String = "", val online: Boolean? = null,
@@ -102,7 +103,7 @@ fun snapshot(fetch: (String) -> String): Status {
     val track = when {
         !active -> JSONObject()
         now != null && now.text("path") != "music_assistant" -> now
-        play.text("app") == "Spotify" && input != 14 -> JSONObject()
+        play.text("app") == "Spotify" && (input != 14 || state == "reconnecting") -> JSONObject()
         else -> play
     }
     val station = now?.text("station").orEmpty()
@@ -133,7 +134,7 @@ fun snapshot(fetch: (String) -> String): Status {
     val art = (track.opt("art") as? String).orEmpty().takeIf {
         it.startsWith("data:image/jpeg;base64,") || it.startsWith("data:image/png;base64,")
     }.orEmpty()
-    return Status(version,true,state,track.text("title").ifBlank { station.ifBlank { source } },
+    return Status(version,true,state,track.text("title").ifBlank { station.ifBlank { track.text("app").ifBlank { source } } },
         track.text("artist"),details.filterValues(String::isNotBlank),art,s.optString("id"),
         (s.opt("volume") as? Int)?.takeIf { it in 0..100 }, s.opt("muted") as? Boolean, relayStatus)
 }
